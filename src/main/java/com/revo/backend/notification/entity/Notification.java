@@ -241,4 +241,27 @@ public class Notification {
         return notification;
     }
 
+    public static Notification returnHandoverExpired(
+            User recipient,
+            Long returnId,
+            boolean isBuyer
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = recipient;
+        notification.type = "RETURN_HANDOVER_EXPIRED";
+
+        notification.content = isBuyer
+                ? "Yêu cầu trả hàng đã hết hạn bàn giao. "
+                + "Không thể tiếp tục trả hàng hoặc "
+                + "nhận hoàn COD từ yêu cầu này."
+                : "Yêu cầu trả hàng đã kết thúc do "
+                + "người mua không bàn giao đúng hạn.";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
 }

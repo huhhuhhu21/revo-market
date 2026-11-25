@@ -10,9 +10,8 @@ import org.springframework.data.repository.query.Param;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-
+import java.time.LocalDateTime;
+import java.util.List;
 public interface ReturnRequestRepository
         extends JpaRepository<ReturnRequest, Long> {
 
@@ -72,6 +71,20 @@ public interface ReturnRequestRepository
     """)
     Optional<ReturnRequest> findByIdForUpdate(
             @Param("returnId") Long returnId
+    );
+
+    @Query(value = """
+    SELECT r.id
+    FROM return_requests r
+    WHERE r.status = 'AWAITING_HANDOVER'
+      AND r.return_deadline IS NOT NULL
+      AND r.return_deadline < :now
+      AND r.handed_over_at IS NULL
+    ORDER BY r.return_deadline ASC, r.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findExpiredHandoverIds(
+            @Param("now") LocalDateTime now
     );
 
 }

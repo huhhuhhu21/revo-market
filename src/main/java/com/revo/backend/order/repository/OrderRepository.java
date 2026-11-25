@@ -565,4 +565,33 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("cutoff") LocalDateTime cutoff
     );
 
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'RETURN_HANDOVER_EXPIRED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SYSTEM',
+            'admin_id', NULL,
+            'actor_user_id', NULL,
+            'return_request_id', :returnId,
+            'return_deadline', :deadlineIso,
+            'reason', 'Qua han ban giao hang tra'
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendReturnHandoverExpiredEvent(
+            @Param("orderId") Long orderId,
+            @Param("returnId") Long returnId,
+            @Param("isoAt") String isoAt,
+            @Param("deadlineIso") String deadlineIso,
+            @Param("now") LocalDateTime now
+    );
+
 }

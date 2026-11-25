@@ -203,4 +203,32 @@ public class ReturnRequest {
         // Không sửa handedOverAt hoặc returnedAt.
     }
 
+    public void expireHandover(LocalDateTime now) {
+
+        if (status != ReturnStatus.AWAITING_HANDOVER
+                || processedAt == null
+                || returnDeadline == null
+                || handedOverAt != null
+                || returnedAt != null
+                || !now.isAfter(returnDeadline)) {
+
+            throw new IllegalStateException(
+                    "Return handover cannot be expired"
+            );
+        }
+
+        if (!returnDeadline.equals(
+                processedAt.plusHours(48))) {
+            throw new IllegalStateException(
+                    "Invalid return handover deadline"
+            );
+        }
+
+        this.status = ReturnStatus.HANDOVER_EXPIRED;
+
+        // Giữ nguyên:
+        // processedBy, processedAt, adminReason,
+        // returnDeadline, handedOverAt, returnedAt.
+    }
+
 }
