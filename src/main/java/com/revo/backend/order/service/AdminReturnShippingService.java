@@ -77,26 +77,23 @@ public class AdminReturnShippingService {
             );
         }
 
-        // 3. Tra cứu listingId trước khi khóa.
-        Long listingId = orderRepository
-                .findListingIdByOrderId(orderId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
 
-        // 4. Khóa Listing trước, Order sau:
-        // cùng thứ tự với OrderService.cancelOrder().
-        ProductListing listing = listingRepository
-                .findByIdForUpdate(listingId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
-
+        // 3. Khóa Order trước.
         Order order = orderRepository
                 .findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.ORDER_NOT_FOUND
                 ));
+
+        // 4. Sau đó mới khóa Listing.
+        ProductListing listing = listingRepository
+                .findByIdForUpdate(
+                        order.getListing().getId()
+                )
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.ORDER_NOT_FOUND
+                ));
+
 
         // 5. Chuẩn hóa thời gian về UTC, mili giây.
         LocalDateTime recordedAt =

@@ -649,25 +649,15 @@ public class OrderService {
             );
         }
 
-        // 2. Lấy listingId trước để khóa đúng thứ tự.
-        Long listingId = orderRepository
-                .findListingIdByOrderId(orderId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
 
-        ProductListing listing = listingRepository
-                .findByIdForUpdate(listingId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
-
-        // 3. Khóa bản ghi đơn hàng.
+        // 2. Khóa Order trước.
+        // Các API thay đổi đơn/COD đều dùng thứ tự này.
         Order order = orderRepository
                 .findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.ORDER_NOT_FOUND
                 ));
+
 
         // 4. Kiểm tra người tham gia.
         boolean isBuyer = order.getBuyer().getId()
@@ -702,6 +692,17 @@ public class OrderService {
                         ErrorCode.ORDER_NOT_CANCELLABLE
                 );
             }
+
+
+            // Khóa Listing sau khi đã khóa Order.
+            ProductListing listing = listingRepository
+                    .findByIdForUpdate(
+                            order.getListing().getId()
+                    )
+                    .orElseThrow(() -> new BusinessException(
+                            ErrorCode.ORDER_NOT_CANCELLABLE
+                    ));
+
 
             // Trạng thái bài phải nhất quán với đơn đang hoạt động.
             if (listing.getStatus()

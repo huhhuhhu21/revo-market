@@ -45,23 +45,8 @@ public class PickupExpirationService {
     @Transactional
     public boolean cancelIfExpired(Long orderId) {
 
-        // 1. Tìm bài đăng liên kết với đơn.
-        Long listingId = orderRepository
-                .findListingIdByOrderId(orderId)
-                .orElse(null);
 
-        if (listingId == null) {
-            return false;
-        }
-
-        // 2. Khóa Listing trước, Order sau.
-        // Giữ cùng thứ tự với C10 và D06.
-        ProductListing listing = listingRepository
-                .findByIdForUpdate(listingId)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Listing not found: " + listingId
-                ));
-
+        // 1. Khóa Order trước.
         Order order = orderRepository
                 .findByIdForUpdate(orderId)
                 .orElse(null);
@@ -69,6 +54,17 @@ public class PickupExpirationService {
         if (order == null) {
             return false;
         }
+
+        // 2. Khóa Listing sau Order.
+        ProductListing listing = listingRepository
+                .findByIdForUpdate(
+                        order.getListing().getId()
+                )
+                .orElseThrow(() -> new IllegalStateException(
+                        "Listing not found for order: "
+                                + orderId
+                ));
+
 
         // 3. Lấy thời gian sau khi đã khóa.
         LocalDateTime now =
