@@ -384,4 +384,24 @@ public class Notification {
         return n;
     }
 
+    public static Notification accountRestrictionReleased(
+            User user,
+            Long restrictionId
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = user;
+        notification.type = "ACCOUNT_RESTRICTION_RELEASED";
+
+        notification.content =
+                "Tài khoản của bạn đã được gỡ hạn chế. "
+                        + "Bạn có thể tiếp tục sử dụng các "
+                        + "chức năng mua bán theo quy định.";
+
+        notification.refType = "ACCOUNT_RESTRICTION";
+        notification.refId = restrictionId;
+
+        return notification;
+    }
+
 }

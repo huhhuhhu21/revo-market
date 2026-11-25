@@ -2,6 +2,7 @@
 package com.revo.backend.auth.service;
 
 import com.revo.backend.auth.dto.CreateRestrictionRequest;
+import com.revo.backend.auth.dto.ReleaseRestrictionRequest;
 import com.revo.backend.auth.dto.RestrictionResponse;
 import com.revo.backend.auth.entity.AccountRestriction;
 import com.revo.backend.auth.entity.User;
@@ -461,4 +462,195 @@ public class AdminRestrictionService {
                 ? null
                 : value.atOffset(ZoneOffset.UTC);
     }
+
+
+    @Transactional
+    public RestrictionResponse release(
+            Long adminId,
+            String rawRestrictionId,
+            ReleaseRestrictionRequest request
+    ) {
+        // 1. Kiểm tra ID và lý do.
+        Long restrictionId = parseRestrictionId(
+                rawRestrictionId
+        );
+
+        if (request == null
+                || request.releaseReason() == null
+                || request.releaseReason().isBlank()) {
+            throw new BusinessException(
+                    ErrorCode.RELEASE_REASON_REQUIRED
+            );
+        }
+
+        String reason = request.releaseReason().trim();
+
+        // 2. Kiểm tra ADMIN hiện đang ACTIVE.
+        User admin = userRepository.findById(adminId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.FORBIDDEN
+                ));
+
+        if (admin.getRole() != User.Role.ADMIN
+                || admin.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(
+                    ErrorCode.FORBIDDEN
+            );
+        }
+
+        // 3. Tìm USER của bản ghi hạn chế.
+        Long targetId = restrictionRepository
+                .findUserIdByRestrictionId(restrictionId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESTRICTION_NOT_FOUND
+                ));
+
+        // 4. Khóa USER trước.
+        User target = userRepository
+                .findByIdForUpdate(targetId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESTRICTION_NOT_FOUND
+                ));
+
+        // 5. Khóa AccountRestriction sau USER.
+        AccountRestriction restriction =
+                restrictionRepository
+                        .findByIdForUpdate(restrictionId)
+                        .orElseThrow(() -> new BusinessException(
+                                ErrorCode.RESTRICTION_NOT_FOUND
+                        ));
+
+        if (!target.getId().equals(
+                restriction.getUser().getId()
+        )) {
+            throw new BusinessException(
+                    ErrorCode.RESTRICTION_STATE_CONFLICT
+            );
+        }
+
+        // 6. Xử lý retry nếu hạn chế đã được gỡ.
+        if (!restriction.isActive()) {
+
+            if (reason.equals(
+                    restriction.getReleaseReason()
+            )) {
+                // Retry cùng lý do:
+                // giữ nguyên releasedBy, releasedAt.
+                // Không gửi thêm thông báo.
+                return buildRestrictionResponse(
+                        restriction
+                );
+            }
+
+            throw new BusinessException(
+                    ErrorCode.RESTRICTION_ALREADY_RELEASED
+            );
+        }
+
+        // 7. Hạn chế đang hiệu lực phải tương ứng
+        // với trạng thái RESTRICTED của USER.
+        if (target.getRole() != User.Role.USER
+                || target.getStatus()
+                != User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.RESTRICTION_STATE_CONFLICT
+            );
+        }
+
+        // 8. Bắt buộc kiểm tra USER_REPORT đang PENDING.
+        // ORDER_COMPLAINT không chặn gỡ hạn chế.
+        long pendingReports =
+                restrictionRepository
+                        .countPendingUserReports(targetId);
+
+        if (pendingReports > 0) {
+            throw new BusinessException(
+                    ErrorCode.PENDING_USER_REPORTS_EXIST
+            );
+        }
+
+        // 9. Backend tạo thời điểm gỡ.
+        LocalDateTime now =
+                LocalDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(ChronoUnit.MILLIS);
+
+        // 10. Gỡ hạn chế.
+        restriction.release(
+                admin,
+                reason,
+                now
+        );
+
+        // USER: RESTRICTED -> ACTIVE.
+        target.releaseRestriction();
+
+        // 11. Lưu trong cùng transaction.
+        restrictionRepository.saveAndFlush(
+                restriction
+        );
+
+        userRepository.saveAndFlush(target);
+
+        // 12. Thông báo USER một lần.
+        notificationRepository.save(
+                Notification.accountRestrictionReleased(
+                        target,
+                        restrictionId
+                )
+        );
+
+        // 13. Không khôi phục đơn/yêu cầu mua cũ.
+        return buildRestrictionResponse(
+                restriction
+        );
+    }
+
+    private static RestrictionResponse buildRestrictionResponse(
+            AccountRestriction restriction
+    ) {
+        return new RestrictionResponse(
+                restriction.getId(),
+                restriction.getUser().getId(),
+                restriction.getReportId(),
+                restriction.getReason(),
+
+                restriction.getRestrictedBy().getId(),
+                utc(restriction.getRestrictedAt()),
+
+                restriction.isActive(),
+
+                restriction.getReleasedBy() == null
+                        ? null
+                        : restriction.getReleasedBy().getId(),
+
+                utc(restriction.getReleasedAt()),
+                restriction.getReleaseReason()
+        );
+    }
+
+
+    private static Long parseRestrictionId(String raw) {
+        if (raw == null
+                || !raw.matches("[0-9]+")) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_RESTRICTION_ID
+            );
+        }
+
+        try {
+            long id = Long.parseLong(raw);
+
+            if (id > 0) {
+                return id;
+            }
+
+        } catch (NumberFormatException ignored) {
+            // Chuyển thành lỗi API chuẩn.
+        }
+
+        throw new BusinessException(
+                ErrorCode.INVALID_RESTRICTION_ID
+        );
+    }
+
 }

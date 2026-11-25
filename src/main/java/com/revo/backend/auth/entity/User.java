@@ -268,5 +268,16 @@ public class User {
         this.status = Status.RESTRICTED;
     }
 
+    public void releaseRestriction() {
+        if (role != Role.USER
+                || status != Status.RESTRICTED) {
+            throw new IllegalStateException(
+                    "User is not currently restricted"
+            );
+        }
+
+        this.status = Status.ACTIVE;
+    }
+
 
 }

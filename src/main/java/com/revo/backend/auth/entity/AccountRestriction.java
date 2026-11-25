@@ -68,4 +68,28 @@ public class AccountRestriction {
     public LocalDateTime getReleasedAt() { return releasedAt; }
     public String getReleaseReason() { return releaseReason; }
     public boolean isActive() { return releasedAt == null; }
+
+
+    public void release(
+            User admin,
+            String reason,
+            LocalDateTime now
+    ) {
+        if (releasedAt != null) {
+            throw new IllegalStateException(
+                    "Restriction already released"
+            );
+        }
+
+        if (now.isBefore(restrictedAt)) {
+            throw new IllegalStateException(
+                    "Release time cannot precede restriction time"
+            );
+        }
+
+        this.releasedBy = admin;
+        this.releasedAt = now;
+        this.releaseReason = reason;
+    }
+
 }

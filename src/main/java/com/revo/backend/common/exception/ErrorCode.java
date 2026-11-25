@@ -568,15 +568,39 @@ public enum ErrorCode {
     INVALID_USER_ID(
             HttpStatus.BAD_REQUEST,
             "Mã người dùng không hợp lệ."
-    );
+    ),
 
+    INVALID_RESTRICTION_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã hạn chế tài khoản không hợp lệ."
+    ),
 
+    RESTRICTION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy lịch sử hạn chế."
+    ),
 
+    PENDING_USER_REPORTS_EXIST(
+            HttpStatus.CONFLICT,
+            "Tài khoản còn báo cáo vi phạm "
+                    + "đang chờ xử lý, chưa thể gỡ hạn chế."
+    ),
 
+    RESTRICTION_ALREADY_RELEASED(
+            HttpStatus.CONFLICT,
+            "Hạn chế này đã được gỡ trước đó."
+    ),
 
+    RELEASE_REASON_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Phải nhập lý do gỡ hạn chế."
+    ),
 
-
-
+    RESTRICTION_STATE_CONFLICT(
+            HttpStatus.CONFLICT,
+            "Trạng thái tài khoản không khớp "
+                    + "với lịch sử hạn chế đang hiệu lực."
+    );;
 
 
     private final HttpStatus httpStatus;
