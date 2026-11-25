@@ -621,4 +621,60 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("cutoff") LocalDateTime cutoff
     );
 
+    @Query(value = """
+    SELECT o.id
+    FROM orders o
+    WHERE o.status = 'COMPLETED'
+      AND o.cod_status = 'HELD'
+      AND o.delivered_at IS NOT NULL
+      AND o.delivered_at <= :cutoff
+      AND o.completed_at IS NOT NULL
+      AND o.cod_collected_at IS NOT NULL
+      AND o.cod_settled_at IS NULL
+      AND o.cod_refunded_at IS NULL
+      AND o.canceled_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1
+          FROM return_requests r
+          WHERE r.order_id = o.id
+            AND r.status NOT IN (
+                'REJECTED',
+                'HANDOVER_EXPIRED'
+            )
+      )
+    ORDER BY o.delivered_at ASC, o.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findCodSettlementCandidates(
+            @Param("cutoff") LocalDateTime cutoff
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'COD_SETTLED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SYSTEM',
+            'admin_id', NULL,
+            'actor_user_id', NULL,
+            'seller_id', :sellerId,
+            'amount', :codAmount
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendCodSettledEvent(
+            @Param("orderId") Long orderId,
+            @Param("sellerId") Long sellerId,
+            @Param("codAmount") Long codAmount,
+            @Param("isoAt") String isoAt,
+            @Param("now") LocalDateTime now
+    );
+
 }

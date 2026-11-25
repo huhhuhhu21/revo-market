@@ -289,4 +289,23 @@ public class Notification {
         return notification;
     }
 
+    public static Notification codSettled(
+            User seller,
+            Long orderId
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = seller;
+        notification.type = "COD_SETTLED";
+
+        notification.content =
+                "COD của đơn hàng đã được hệ thống "
+                        + "quyết toán cho bạn (mô phỏng).";
+
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+
+        return notification;
+    }
+
 }

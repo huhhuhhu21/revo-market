@@ -377,4 +377,35 @@ public class Order {
     }
 
 
+    public void settleCod(LocalDateTime now) {
+
+        if (status != OrderStatus.COMPLETED
+                || completedAt == null
+                || deliveredAt == null
+                || now.isBefore(deliveredAt.plusHours(72))
+                || codStatus != CodStatus.HELD
+                || codCollectedAt == null
+                || codSettledAt != null
+                || codRefundedAt != null
+                || canceledAt != null) {
+
+            throw new IllegalStateException(
+                    "Order is not eligible for COD settlement"
+            );
+        }
+
+        // Chỉ cập nhật trạng thái và thời điểm quyết toán.
+        this.codStatus = CodStatus.SETTLED;
+        this.codSettledAt = now;
+        this.updatedAt = now;
+
+        // Giữ nguyên:
+        // status = COMPLETED
+        // codAmount
+        // transactionPrice
+        // completedAt
+        // deliveredAt
+        // codCollectedAt
+    }
+
 }
