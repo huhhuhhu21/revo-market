@@ -167,6 +167,20 @@ public class Notification {
         return notification;
     }
 
+    // C11 - Chỉ gửi cho người bán khi người mua xác nhận hoàn thành.
+    public static Notification orderCompleted(
+            User seller,
+            Long orderId
+    ) {
+        Notification notification = new Notification();
+        notification.user = seller;
+        notification.type = "ORDER_COMPLETED";
+        notification.content = "Người mua đã xác nhận hoàn thành đơn hàng.";
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+        return notification;
+    }
+
     public static Notification codRefunded(
             User buyer,
             Long orderId

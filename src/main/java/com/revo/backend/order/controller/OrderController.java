@@ -65,6 +65,24 @@ public class OrderController {
     }
 
 
+    // C11 - Không nhận body, hoặc chấp nhận object JSON rỗng {}.
+    @PostMapping("/{orderId}/confirm-completion")
+    public ResponseEntity<OrderDetailResponse> confirmCompletion(
+            @PathVariable String orderId,
+            @RequestBody(required = false) JsonNode body,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        if (body != null && (!body.isObject() || body.size() != 0)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_REQUEST_BODY
+            );
+        }
+        Long currentUserId = Long.parseLong(jwt.getSubject());
+        return ResponseEntity.ok(
+                orderService.confirmCompletion(currentUserId, orderId)
+        );
+    }
+
     @PostMapping("/{orderId}/cancel")
     public ResponseEntity<?> cancelOrder(
             @PathVariable String orderId,

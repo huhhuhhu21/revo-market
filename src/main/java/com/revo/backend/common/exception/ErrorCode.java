@@ -479,6 +479,26 @@ public enum ErrorCode {
             "Trạng thái bài đăng không phù hợp để hoàn tất trả hàng."
     ),
 
+    ONLY_BUYER_CAN_CONFIRM(
+            HttpStatus.FORBIDDEN,
+            "Chỉ người mua của đơn hàng được xác nhận hoàn thành."
+    ),
+
+    ORDER_NOT_DELIVERED(
+            HttpStatus.CONFLICT,
+            "Đơn hàng chưa được giao thành công hoặc không thể xác nhận."
+    ),
+
+    ORDER_HAS_ACTIVE_RETURN(
+            HttpStatus.CONFLICT,
+            "Đơn hàng đang có yêu cầu trả hàng chưa kết thúc."
+    ),
+
+    ORDER_NOT_COMPLETABLE(
+            HttpStatus.CONFLICT,
+            "Đơn hàng không đủ điều kiện hoàn thành."
+    ),
+
     RETURN_SHIPPING_DELIVERY_CONFLICT(
             HttpStatus.CONFLICT,
             "Đơn hàng đã có dấu hiệu giao thành công hoặc thu COD, không thể hủy theo luồng chuyển hoàn."

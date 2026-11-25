@@ -213,6 +213,17 @@ public class ProductListing {
     }
 
 
+    // C11 - Bài đã hoàn tất giao dịch, không tự gỡ ẩn ADMIN.
+    public void markSoldAfterOrderCompletion() {
+        if (status != ListingStatus.IN_TRANSACTION) {
+            throw new IllegalStateException(
+                    "Listing is not in transaction"
+            );
+        }
+        this.status = ListingStatus.SOLD;
+        // Không tự sửa adminHidden, deleted, hiddenReasonType.
+    }
+
     public void hideAfterSuccessfulReturn() {
         if (deleted
                 || (status != ListingStatus.IN_TRANSACTION

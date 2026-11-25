@@ -823,6 +823,118 @@ public class OrderService {
         );
     }
 
+    // C11 - Người mua xác nhận hoàn thành đơn hàng đã giao.
+    @Transactional
+    public OrderDetailResponse confirmCompletion(
+            Long currentUserId,
+            String rawOrderId
+    ) {
+        Long orderId = parseOrderId(rawOrderId);
+
+        // Khóa Order trước: nhất quán với D01, D08-D11 và job COD.
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.ORDER_NOT_FOUND
+                ));
+
+        boolean buyer = order.getBuyer().getId()
+                .equals(currentUserId);
+        boolean seller = order.getSeller().getId()
+                .equals(currentUserId);
+
+        if (!buyer) {
+            // Người ngoài không được suy ra sự tồn tại của đơn.
+            throw new BusinessException(seller
+                    ? ErrorCode.ONLY_BUYER_CAN_CONFIRM
+                    : ErrorCode.ORDER_NOT_FOUND);
+        }
+
+        // Kể cả buyer RESTRICTED vẫn được hoàn tất nghĩa vụ cũ.
+        // Retry sau khi đã COMPLETED: trả trạng thái hiện tại,
+        // không cập nhật completedAt hay thông báo.
+        if (order.getStatus() == OrderStatus.COMPLETED) {
+            return getOrderDetail(currentUserId, rawOrderId);
+        }
+
+        if (order.getStatus() != OrderStatus.DELIVERED
+                || order.getDeliveredAt() == null) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_NOT_DELIVERED
+            );
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
+
+        if (now.isBefore(order.getDeliveredAt())
+                || order.getCompletedAt() != null
+                || order.getCodStatus() != CodStatus.HELD
+                || order.getCodCollectedAt() == null
+                || order.getCodSettledAt() != null
+                || order.getCodRefundedAt() != null) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_NOT_COMPLETABLE
+            );
+        }
+
+        // Tránh tranh chấp với D01: D01 cũng khóa hàng Order.
+        List<Object[]> rows = orderRepository.findOrderUiConditions(
+                List.of(orderId)
+        );
+        if (rows.size() != 1) {
+            throw new IllegalStateException(
+                    "Missing UI conditions for order " + orderId
+            );
+        }
+        if (sqlTrue(rows.get(0)[1])) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_HAS_ACTIVE_RETURN
+            );
+        }
+
+        ProductListing listing = listingRepository.findByIdForUpdate(
+                order.getListing().getId()
+        ).orElseThrow(() -> new BusinessException(
+                ErrorCode.ORDER_NOT_COMPLETABLE
+        ));
+
+        if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_NOT_COMPLETABLE
+            );
+        }
+
+        // Không thay đổi COD: hoàn tất giao dịch khác quyết toán COD.
+        order.confirmCompleted(now);
+        listing.markSoldAfterOrderCompletion();
+        orderRepository.saveAndFlush(order);
+        listingRepository.saveAndFlush(listing);
+
+        String isoAt = now.atOffset(ZoneOffset.UTC).toString();
+        int changed = orderRepository.appendShippingEvent(
+                orderId,
+                "ORDER_COMPLETED",
+                isoAt,
+                "BUYER",
+                currentUserId,
+                null,
+                now
+        );
+        if (changed != 1) {
+            throw new IllegalStateException(
+                    "Could not append ORDER_COMPLETED event"
+            );
+        }
+
+        notificationRepository.save(
+                Notification.orderCompleted(order.getSeller(), orderId)
+        );
+
+        // Native UPDATE vừa sửa shipping_history, làm mới Order.
+        entityManager.refresh(order);
+        return getOrderDetail(currentUserId, rawOrderId);
+    }
+
     private void appendCancelEvent(
             Long orderId,
             String eventType,

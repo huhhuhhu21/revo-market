@@ -551,4 +551,18 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("now") LocalDateTime now
     );
 
+    @Query(value = """
+    SELECT o.id
+    FROM orders o
+    WHERE o.status = 'PENDING_PICKUP'
+      AND o.cod_status = 'NOT_COLLECTED'
+      AND o.picked_up_at IS NULL
+      AND o.created_at < :cutoff
+    ORDER BY o.created_at ASC, o.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findExpiredPickupOrderIds(
+            @Param("cutoff") LocalDateTime cutoff
+    );
+
 }

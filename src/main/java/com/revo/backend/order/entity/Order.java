@@ -304,6 +304,27 @@ public class Order {
     }
 
 
+    // C11 - Xác nhận hoàn thành, không quyết toán COD ở thời điểm này.
+    public void confirmCompleted(LocalDateTime now) {
+        if (status != OrderStatus.DELIVERED
+                || deliveredAt == null
+                || completedAt != null
+                || now.isBefore(deliveredAt)
+                || codStatus != CodStatus.HELD
+                || codCollectedAt == null
+                || codSettledAt != null
+                || codRefundedAt != null) {
+            throw new IllegalStateException(
+                    "Order cannot be confirmed completed"
+            );
+        }
+
+        this.status = OrderStatus.COMPLETED;
+        this.completedAt = now;
+        this.updatedAt = now;
+        // COD giữ HELD. Job riêng mới được phép SETTLED từ deliveredAt + 72h.
+    }
+
     public void finishReturnAndRefund(LocalDateTime recordedAt) {
         if ((status != OrderStatus.DELIVERED
                 && status != OrderStatus.COMPLETED)
