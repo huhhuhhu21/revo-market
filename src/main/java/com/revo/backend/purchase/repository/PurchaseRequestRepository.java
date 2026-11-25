@@ -173,4 +173,16 @@ public interface PurchaseRequestRepository
     );
 
 
+    @Query(value = """
+    SELECT p.id
+    FROM purchase_requests p
+    WHERE p.status = 'PENDING'
+      AND p.expires_at < :now
+    ORDER BY p.expires_at ASC, p.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findExpiredPendingRequestIds(
+            @Param("now") LocalDateTime now
+    );
+
 }
