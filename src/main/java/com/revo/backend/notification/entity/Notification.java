@@ -264,4 +264,29 @@ public class Notification {
         return notification;
     }
 
+    public static Notification orderAutoCompleted(
+            User recipient,
+            Long orderId,
+            boolean isBuyer
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = recipient;
+        notification.type = "ORDER_COMPLETED";
+
+        notification.content = isBuyer
+                ? "Đơn hàng của bạn đã được hệ thống "
+                + "tự động hoàn thành sau 48 giờ "
+                + "kể từ khi giao thành công."
+                : "Đơn hàng đã được hệ thống "
+                + "tự động hoàn thành. "
+                + "COD sẽ được quyết toán "
+                + "khi đủ điều kiện.";
+
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+
+        return notification;
+    }
+
 }

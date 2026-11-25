@@ -594,4 +594,31 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("now") LocalDateTime now
     );
 
+    @Query(value = """
+    SELECT o.id
+    FROM orders o
+    WHERE o.status = 'DELIVERED'
+      AND o.cod_status = 'HELD'
+      AND o.delivered_at IS NOT NULL
+      AND o.delivered_at <= :cutoff
+      AND o.completed_at IS NULL
+      AND o.cod_collected_at IS NOT NULL
+      AND o.cod_settled_at IS NULL
+      AND o.cod_refunded_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1
+          FROM return_requests r
+          WHERE r.order_id = o.id
+            AND r.status NOT IN (
+                'REJECTED',
+                'HANDOVER_EXPIRED'
+            )
+      )
+    ORDER BY o.delivered_at ASC, o.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findAutoCompletableOrderIds(
+            @Param("cutoff") LocalDateTime cutoff
+    );
+
 }
