@@ -258,8 +258,15 @@ public class User {
         this.phoneVerified = false;
     }
 
+    public void restrict() {
+        if (role != Role.USER || status != Status.ACTIVE) {
+            throw new IllegalStateException(
+                    "Only active USER accounts can be restricted"
+            );
+        }
 
-
+        this.status = Status.RESTRICTED;
+    }
 
 
 }

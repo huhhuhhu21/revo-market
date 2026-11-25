@@ -207,4 +207,19 @@ public interface PurchaseRequestRepository
             @Param("listingId") Long listingId
     );
 
+    @Query(value = """
+    SELECT p.id, p.listing_id
+    FROM purchase_requests p
+    JOIN product_listings l ON l.id = p.listing_id
+    WHERE p.status = 'PENDING'
+      AND (
+          p.buyer_id = :userId
+          OR l.seller_id = :userId
+      )
+    ORDER BY p.listing_id ASC, p.id ASC
+    """, nativeQuery = true)
+    List<Object[]> findPendingAffectedByRestriction(
+            @Param("userId") Long userId
+    );
+
 }

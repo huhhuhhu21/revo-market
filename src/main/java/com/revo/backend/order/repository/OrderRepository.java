@@ -690,5 +690,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("statuses") List<OrderStatus> statuses
     );
 
+    @Query(value = """
+    SELECT id
+    FROM orders
+    WHERE (buyer_id = :userId OR seller_id = :userId)
+      AND status IN ('PENDING_PICKUP', 'IN_TRANSIT')
+    ORDER BY id ASC
+    """, nativeQuery = true)
+    List<Long> findOrdersAffectedByRestriction(
+            @Param("userId") Long userId
+    );
+
 
 }

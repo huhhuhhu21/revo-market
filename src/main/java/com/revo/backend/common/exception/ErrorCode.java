@@ -543,7 +543,33 @@ public enum ErrorCode {
             HttpStatus.CONFLICT,
             "Trạng thái giao dịch vừa thay đổi. "
                     + "Vui lòng thử lại."
+    ),
+
+    CANNOT_RESTRICT_SELF(
+            HttpStatus.FORBIDDEN,
+            "Không thể hạn chế chính tài khoản của mình."
+    ),
+
+    USER_ALREADY_RESTRICTED(
+            HttpStatus.CONFLICT,
+            "Tài khoản đã bị hạn chế."
+    ),
+
+    INVALID_RESTRICTION_TARGET(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Tài khoản không đủ điều kiện để hạn chế."
+    ),
+
+    RESTRICTION_REASON_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Phải nhập lý do hạn chế tài khoản."
+    ),
+
+    INVALID_USER_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã người dùng không hợp lệ."
     );
+
 
 
 

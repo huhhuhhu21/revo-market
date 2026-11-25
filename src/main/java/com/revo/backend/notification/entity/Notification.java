@@ -338,4 +338,50 @@ public class Notification {
         return n;
     }
 
+    public static Notification accountRestricted(
+            User user,
+            Long restrictionId
+    ) {
+        Notification n = new Notification();
+        n.user = user;
+        n.type = "ACCOUNT_RESTRICTED";
+        n.content =
+                "Tài khoản của bạn đã bị hạn chế. "
+                        + "Bạn vẫn có thể xem lịch sử và "
+                        + "hoàn tất các nghĩa vụ được phép.";
+        n.refType = "ACCOUNT_RESTRICTION";
+        n.refId = restrictionId;
+        return n;
+    }
+
+    public static Notification requestEndedByRestriction(
+            User recipient,
+            Long requestId
+    ) {
+        Notification n = new Notification();
+        n.user = recipient;
+        n.type = "PURCHASE_REQUEST_UPDATED";
+        n.content =
+                "Yêu cầu mua đã kết thúc do một "
+                        + "tài khoản liên quan bị hạn chế.";
+        n.refType = "PURCHASE_REQUEST";
+        n.refId = requestId;
+        return n;
+    }
+
+    public static Notification restrictionReturnShipping(
+            User recipient,
+            Long orderId
+    ) {
+        Notification n = new Notification();
+        n.user = recipient;
+        n.type = "ORDER_CANCEL_REQUESTED";
+        n.content =
+                "Đơn hàng đang vận chuyển cần "
+                        + "chuyển hoàn trước khi hủy.";
+        n.refType = "ORDER";
+        n.refId = orderId;
+        return n;
+    }
+
 }
