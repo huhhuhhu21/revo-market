@@ -185,4 +185,26 @@ public interface PurchaseRequestRepository
             @Param("now") LocalDateTime now
     );
 
+    @Query("""
+    SELECT p.id, p.buyer.id
+    FROM PurchaseRequest p
+    WHERE p.listing.id = :listingId
+      AND p.status = 'PENDING'
+    ORDER BY p.id
+    """)
+    List<Object[]> findPendingForModeration(
+            @Param("listingId") Long listingId
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE purchase_requests
+    SET status = 'ENDED'
+    WHERE listing_id = :listingId
+      AND status = 'PENDING'
+    """, nativeQuery = true)
+    int endPendingForModeration(
+            @Param("listingId") Long listingId
+    );
+
 }

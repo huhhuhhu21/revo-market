@@ -522,7 +522,29 @@ public enum ErrorCode {
     RETURN_SHIPPING_ALREADY_COMPLETED(
             HttpStatus.CONFLICT,
             "Đã ghi nhận chuyển hoàn với thời điểm khác."
+    ),
+
+    LISTING_ALREADY_ADMIN_HIDDEN(
+            HttpStatus.CONFLICT,
+            "Bài đăng đã bị ADMIN ẩn với một lý do khác."
+    ),
+
+    LISTING_ALREADY_DELETED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Không thể kiểm duyệt bài đã bị xóa."
+    ),
+
+    MODERATION_REASON_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Phải nhập lý do kiểm duyệt."
+    ),
+
+    MODERATION_CONCURRENT_CHANGE(
+            HttpStatus.CONFLICT,
+            "Trạng thái giao dịch vừa thay đổi. "
+                    + "Vui lòng thử lại."
     );
+
 
 
 

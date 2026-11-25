@@ -308,4 +308,34 @@ public class Notification {
         return notification;
     }
 
+    public static Notification listingAdminHidden(
+            User seller,
+            Long listingId
+    ) {
+        Notification n = new Notification();
+        n.user = seller;
+        n.type = "LISTING_ADMIN_HIDDEN";
+        n.content =
+                "Bài đăng của bạn đã bị ADMIN ẩn. "
+                        + "Vui lòng xem kết quả kiểm duyệt.";
+        n.refType = "LISTING";
+        n.refId = listingId;
+        return n;
+    }
+
+    public static Notification systemReturnShippingRequested(
+            User recipient,
+            Long orderId
+    ) {
+        Notification n = new Notification();
+        n.user = recipient;
+        n.type = "ORDER_CANCEL_REQUESTED";
+        n.content =
+                "Đơn hàng đang vận chuyển cần được "
+                        + "chuyển hoàn trước khi hủy.";
+        n.refType = "ORDER";
+        n.refId = orderId;
+        return n;
+    }
+
 }

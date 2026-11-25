@@ -190,18 +190,26 @@ public class AdminReturnShippingService {
                         ? null
                         : parseIsoTime(cancellation[3].toString());
 
-        // C10 hiện chỉ cho BUYER yêu cầu hủy IN_TRANSIT.
-        // Không nhận sự kiện thiếu người khởi tạo.
-        if (!"BUYER".equals(actorType)
-                || !order.getBuyer().getId()
-                .equals(originalActorId)
+
+        boolean buyerRequested =
+                "BUYER".equals(actorType)
+                        && order.getBuyer().getId()
+                        .equals(originalActorId);
+
+        boolean systemRequested =
+                "SYSTEM".equals(actorType)
+                        && originalActorId == null;
+
+        if ((!buyerRequested && !systemRequested)
                 || cancelReason == null
                 || cancelReason.isBlank()
                 || cancelRequestedAt == null) {
+
             throw new BusinessException(
                     ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING
             );
         }
+
 
         // Không ghi nhận hàng về trước khi yêu cầu hủy.
         if (actualAt.isBefore(cancelRequestedAt)) {
@@ -211,7 +219,8 @@ public class AdminReturnShippingService {
         }
 
         // Giữ chính xác người khởi tạo và lý do gốc.
-        User cancellationActor = order.getBuyer();
+        User cancellationActor =
+                buyerRequested ? order.getBuyer() : null;
 
         // 10. Chuẩn hóa ghi chú.
         String note = request.note();

@@ -677,4 +677,18 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("now") LocalDateTime now
     );
 
+
+    @Query("""
+    SELECT o.id
+    FROM Order o
+    WHERE o.listing.id = :listingId
+      AND o.status IN :statuses
+    ORDER BY o.id
+    """)
+    List<Long> findModerationOrderIds(
+            @Param("listingId") Long listingId,
+            @Param("statuses") List<OrderStatus> statuses
+    );
+
+
 }

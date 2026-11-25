@@ -239,4 +239,15 @@ public class ProductListing {
         // Không thay đổi adminHidden hoặc deleted.
     }
 
+    public void hideByAdmin() {
+        if (deleted) {
+            throw new IllegalStateException(
+                    "Deleted listing cannot be moderated"
+            );
+        }
+
+        this.adminHidden = true;
+
+    }
+
 }
