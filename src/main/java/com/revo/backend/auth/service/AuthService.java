@@ -252,38 +252,24 @@ public class AuthService {
         }
 
         String target = otpCode.getTargetOtp();
-
-        boolean isEmail = target.equals(user.getEmail());
-        boolean isPhone = target.equals(user.getPhone());
-
-        if (!isEmail && !isPhone) {
+        if (!target.equals(user.getEmail())) {
             throw new BusinessException(
                     ErrorCode.OTP_INVALID
             );
         }
-
         if (!passwordEncoder.matches(
                 request.otp(),
                 otpCode.getCodeHash()
         )) {
             otpCode.incrementFailedAttempts();
-
             ErrorCode errorCode =
                     otpCode.getFailedAttempts() >= 5
                             ? ErrorCode.OTP_ATTEMPTS_EXCEEDED
                             : ErrorCode.OTP_INVALID;
-
             throw new OtpAttemptException(errorCode);
         }
-
         otpCode.markConsumed(now);
-
-        if (isEmail) {
-            user.activateWithEmail();
-        } else {
-            user.activateWithPhone();
-        }
-
+        user.activateWithEmail();
         return new VerifyRegistrationResponse(
                 true,
                 user.getStatus().name()
@@ -675,60 +661,38 @@ public class AuthService {
     @Transactional(noRollbackFor = OtpAttemptException.class)
     public void resetPassword(ResetPasswordRequest request) {
 
-        // 1. Chuẩn hóa thông tin đăng nhập.
         String login = request.login().strip();
-        boolean emailLogin = login.contains("@");
-
-        if (emailLogin) {
-            login = login.toLowerCase(Locale.ROOT);
-        }
-
-        // BCrypt trong dự án giới hạn mật khẩu ở 72 byte UTF-8.
         if (request.newPassword()
                 .getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
             );
         }
-
-        // 2. Tìm và khóa User.
-        User user = (
-                emailLogin
-                        ? userRepository.findByEmailForUpdate(login)
-                        : userRepository.findByPhoneForUpdate(login)
-        ).orElse(null);
-
-        // Không tiết lộ tài khoản có tồn tại hay không.
-        if (user == null) {
+        if (!login.contains("@")) {
             passwordEncoder.matches(
                     request.otp(),
                     dummyPasswordHash
             );
-
             throw new BusinessException(
                     ErrorCode.OTP_INVALID_OR_EXPIRED
             );
         }
-
-        // 3. Kiểm tra liên hệ đã được xác minh.
-        String target = emailLogin
-                ? user.getEmail()
-                : user.getPhone();
-
-        boolean contactVerified = emailLogin
-                ? user.isEmailVerified()
-                : user.isPhoneVerified();
-
-        if (!contactVerified || target == null) {
+        String email = login.toLowerCase(Locale.ROOT);
+        User user = userRepository
+                .findByEmailForUpdate(email)
+                .orElse(null);
+        if (user == null
+                || !user.isEmailVerified()
+                || user.getEmail() == null) {
             passwordEncoder.matches(
                     request.otp(),
                     dummyPasswordHash
             );
-
             throw new BusinessException(
                     ErrorCode.OTP_INVALID_OR_EXPIRED
             );
         }
+        String target = user.getEmail();
 
         // 4. Lấy OTP PASSWORD_RESET mới nhất.
         OtpCode otpCode = otpCodeRepository
@@ -878,7 +842,6 @@ public class AuthService {
                 user.getEmail(),
                 user.getPhone(),
                 user.isEmailVerified(),
-                user.isPhoneVerified(),
                 user.getAvatarUrl(),
                 user.getAddressLine(),
                 user.getProvince(),

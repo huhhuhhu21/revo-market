@@ -51,8 +51,7 @@ public class User {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified = false;
 
-    @Column(name = "phone_verified", nullable = false)
-    private boolean phoneVerified = false;
+
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(
@@ -136,9 +135,6 @@ public class User {
         return emailVerified;
     }
 
-    public boolean isPhoneVerified() {
-        return phoneVerified;
-    }
 
 
     public String getAddressLine() {
@@ -167,10 +163,6 @@ public class User {
         this.status = Status.ACTIVE;
     }
 
-    public void activateWithPhone() {
-        this.phoneVerified = true;
-        this.status = Status.ACTIVE;
-    }
 
     public boolean isLoginLocked(Instant now) {
         if (loginLockedUntil == null) {
@@ -253,9 +245,7 @@ public class User {
 
     public void updatePhone(String phone) {
         this.phone = phone;
-
-        // Không tự đánh dấu số điện thoại là đã xác minh.
-        this.phoneVerified = false;
+        
     }
 
     public void restrict() {
