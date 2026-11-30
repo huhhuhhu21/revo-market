@@ -10,7 +10,11 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import java.util.Optional;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface AccountRestrictionRepository
         extends JpaRepository<AccountRestriction, Long> {
@@ -52,6 +56,27 @@ public interface AccountRestrictionRepository
     """, nativeQuery = true)
     long countPendingUserReports(
             @Param("userId") Long userId
+    );
+
+    @Query(
+            value = """
+        SELECT r
+        FROM AccountRestriction r
+        WHERE (:userId IS NULL OR r.user.id = :userId)
+          AND (:activeOnly = false OR r.releasedAt IS NULL)
+        ORDER BY r.restrictedAt DESC, r.id DESC
+        """,
+            countQuery = """
+        SELECT COUNT(r)
+        FROM AccountRestriction r
+        WHERE (:userId IS NULL OR r.user.id = :userId)
+          AND (:activeOnly = false OR r.releasedAt IS NULL)
+        """
+    )
+    Page<AccountRestriction> findAdminRestrictions(
+            @Param("userId") Long userId,
+            @Param("activeOnly") boolean activeOnly,
+            Pageable pageable
     );
 
 }
