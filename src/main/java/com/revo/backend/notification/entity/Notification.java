@@ -404,4 +404,14 @@ public class Notification {
         return notification;
     }
 
+    public static Notification deliveryFailed(User recipient, Long orderId) {
+        Notification n = new Notification();
+        n.user = recipient;
+        n.type = "ORDER_DELIVERY_FAILED";
+        n.content = "Giao hàng không thành công. Đơn hàng đang được chuyển hoàn về người bán.";
+        n.refType = "ORDER";
+        n.refId = orderId;
+        return n;
+    }
+
 }

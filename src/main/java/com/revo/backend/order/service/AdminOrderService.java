@@ -134,7 +134,6 @@ public class AdminOrderService {
                             order.getTransactionPrice(),
                             toUtc(order.getPickedUpAt()),
                             toUtc(order.getDeliveredAt()),
-                            isTrue(flags[3]),
                             isTrue(flags[2]),
                             toUtc(order.getCreatedAt())
                     );

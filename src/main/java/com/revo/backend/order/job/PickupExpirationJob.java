@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.job;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.service.PickupExpirationService;
 
@@ -25,13 +26,16 @@ public class PickupExpirationJob {
 
     private final OrderRepository orderRepository;
     private final PickupExpirationService service;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public PickupExpirationJob(
             OrderRepository orderRepository,
-            PickupExpirationService service
+            PickupExpirationService service,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.service = service;
+        this.timeoutConfig = timeoutConfig;
     }
 
     // Chạy lần đầu sau 10 giây kể từ khi
@@ -47,7 +51,7 @@ public class PickupExpirationJob {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        LocalDateTime cutoff = now.minusHours(48);
+        LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getPickupDeadlineMinutes());
 
         // 1. Tìm tối đa 100 đơn cần kiểm tra.
         List<Long> orderIds;

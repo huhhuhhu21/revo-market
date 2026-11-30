@@ -4,6 +4,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
@@ -22,53 +23,19 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import com.revo.backend.purchase.dto.SentPurchaseRequestItem;
-import com.revo.backend.purchase.dto.SentPurchaseRequestPage;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
-
-import jakarta.persistence.criteria.Predicate;
-
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import com.revo.backend.purchase.dto.SentPurchaseRequestItem;
+
 import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.purchase.dto.AcceptPurchaseRequestResponse;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 
-import java.util.List;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
-import com.revo.backend.auth.entity.User;
-import com.revo.backend.listing.entity.ListingStatus;
-import com.revo.backend.listing.entity.ProductListing;
-import com.revo.backend.notification.entity.Notification;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.entity.PurchaseRequest;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 @Service
 public class PurchaseRequestService {
 
@@ -81,19 +48,23 @@ public class PurchaseRequestService {
             String status
     ) {}
     private final OrderRepository orderRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public PurchaseRequestService(
             UserRepository userRepository,
             ListingRepository listingRepository,
             PurchaseRequestRepository purchaseRequestRepository,
             NotificationRepository notificationRepository,
-            OrderRepository orderRepository
+            OrderRepository orderRepository,
+            OrderTimeoutConfig orderTimeoutConfig
     ) {
         this.userRepository = userRepository;
         this.listingRepository = listingRepository;
         this.purchaseRequestRepository = purchaseRequestRepository;
         this.notificationRepository = notificationRepository;
         this.orderRepository = orderRepository;
+        this.timeoutConfig = orderTimeoutConfig;
+
     }
 
     public record AcceptResult(
@@ -161,7 +132,8 @@ public class PurchaseRequestService {
 
         PurchaseRequest request = PurchaseRequest.create(
                 listing, buyer, input.offeredPrice(), recipientName,
-                recipientPhone, addressLine, province, ward, note, now
+                recipientPhone, addressLine, province, ward, note, now,
+                timeoutConfig.getPurchaseRequestMinutes()
         );
 
         try {
@@ -884,12 +856,11 @@ public class PurchaseRequestService {
         return false;
     }
 
-    private static AcceptPurchaseRequestResponse toAcceptResponse(
+    private AcceptPurchaseRequestResponse toAcceptResponse(
             PurchaseRequest request,
             Order order
     ) {
         LocalDateTime createdAt = order.getCreatedAt();
-
         return new AcceptPurchaseRequestResponse(
                 request.getId(),
                 PurchaseRequestStatus.ACCEPTED,
@@ -901,7 +872,7 @@ public class PurchaseRequestService {
                         order.getShippingFee(),
                         order.getCodAmount(),
                         createdAt.atOffset(ZoneOffset.UTC),
-                        createdAt.plusHours(48)
+                        createdAt.plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
                                 .atOffset(ZoneOffset.UTC)
                 )
         );

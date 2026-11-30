@@ -190,26 +190,31 @@ public class AdminReturnShippingService {
                         ? null
                         : parseIsoTime(cancellation[3].toString());
 
+        Long adminActorId =
+                cancellation[4] instanceof Number number
+                        ? number.longValue()
+                        : null;
 
         boolean buyerRequested =
                 "BUYER".equals(actorType)
-                        && order.getBuyer().getId()
-                        .equals(originalActorId);
+                        && order.getBuyer().getId().equals(originalActorId);
 
         boolean systemRequested =
                 "SYSTEM".equals(actorType)
                         && originalActorId == null;
 
-        if ((!buyerRequested && !systemRequested)
+        boolean adminRequested =
+                "ADMIN".equals(actorType)
+                        && adminActorId != null;
+
+        if ((!buyerRequested && !systemRequested && !adminRequested)
                 || cancelReason == null
                 || cancelReason.isBlank()
                 || cancelRequestedAt == null) {
-
             throw new BusinessException(
                     ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING
             );
         }
-
 
         // Không ghi nhận hàng về trước khi yêu cầu hủy.
         if (actualAt.isBefore(cancelRequestedAt)) {
@@ -218,9 +223,10 @@ public class AdminReturnShippingService {
             );
         }
 
-        // Giữ chính xác người khởi tạo và lý do gốc.
-        User cancellationActor =
-                buyerRequested ? order.getBuyer() : null;
+        // Giữ chính xác người khởi tạo (BUYER, ADMIN hoặc NULL nếu SYSTEM).
+        User cancellationActor = buyerRequested
+                ? order.getBuyer()
+                : (adminRequested ? userRepository.getReferenceById(adminActorId) : null);
 
         // 10. Chuẩn hóa ghi chú.
         String note = request.note();

@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.job;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.service.CodSettlementService;
 
@@ -22,18 +23,21 @@ public class CodSettlementJob {
 
     private final OrderRepository orderRepository;
     private final CodSettlementService service;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public CodSettlementJob(
             OrderRepository orderRepository,
-            CodSettlementService service
+            CodSettlementService service,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.service = service;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Scheduled(
             initialDelay = 25_000,
-            fixedDelay = 60_000
+            fixedDelayString = "${app.jobs.fixed-delay-ms:60000}"
     )
     public void run() {
 
@@ -41,7 +45,7 @@ public class CodSettlementJob {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        LocalDateTime cutoff = now.minusHours(72);
+        LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getCodSettleMinutes());
 
         List<Long> orderIds;
 

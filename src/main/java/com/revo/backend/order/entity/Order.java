@@ -377,18 +377,16 @@ public class Order {
     }
 
 
-    public void settleCod(LocalDateTime now) {
-
+    public void settleCod(LocalDateTime now, long settleMinutes) {
         if (status != OrderStatus.COMPLETED
                 || completedAt == null
                 || deliveredAt == null
-                || now.isBefore(deliveredAt.plusHours(72))
+                || now.isBefore(deliveredAt.plusMinutes(settleMinutes))
                 || codStatus != CodStatus.HELD
                 || codCollectedAt == null
                 || codSettledAt != null
                 || codRefundedAt != null
                 || canceledAt != null) {
-
             throw new IllegalStateException(
                     "Order is not eligible for COD settlement"
             );

@@ -57,7 +57,6 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                   )
             ),
 
-            0 AS has_pending_exception, -- API compatibility (D12-D14 removed).
 
             (o.status = 'IN_TRANSIT' AND JSON_CONTAINS(
                 o.shipping_history,
@@ -445,30 +444,27 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query(value = """
     SELECT
-        jt.actor_type,
-        jt.actor_user_id,
-        jt.reason,
-        jt.recorded_at
+     jt.actor_type,
+     jt.actor_user_id,
+     jt.reason,
+     jt.recorded_at,
+     jt.admin_id
     FROM orders o
     JOIN JSON_TABLE(
-        o.shipping_history,
-        '$[*]'
-        COLUMNS (
-            seq_no FOR ORDINALITY,
-            event_type VARCHAR(64)
-                PATH '$.event_type',
-            actor_type VARCHAR(24)
-                PATH '$.actor_type',
-            actor_user_id BIGINT
-                PATH '$.actor_user_id',
-            reason VARCHAR(2000)
-                PATH '$.reason',
-            recorded_at VARCHAR(48)
-                PATH '$.recorded_at'
-        )
+     o.shipping_history,
+     '$[*]'
+     COLUMNS (
+      seq_no FOR ORDINALITY,
+      event_type VARCHAR(64) PATH '$.event_type',
+      actor_type VARCHAR(24) PATH '$.actor_type',
+      actor_user_id BIGINT PATH '$.actor_user_id',
+      reason VARCHAR(2000) PATH '$.reason',
+      recorded_at VARCHAR(48) PATH '$.recorded_at',
+      admin_id BIGINT PATH '$.admin_id'
+     )
     ) jt
     WHERE o.id = :orderId
-      AND jt.event_type = 'CANCEL_REQUESTED'
+    AND jt.event_type = 'CANCEL_REQUESTED'
     ORDER BY jt.seq_no DESC
     LIMIT 1
     """, nativeQuery = true)
@@ -701,5 +697,42 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("userId") Long userId
     );
 
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+     shipping_history,
+     '$',
+     JSON_OBJECT(
+      'event_type', 'DELIVERY_FAILED',
+      'actual_at', :actualAt,
+      'recorded_at', :recordedAt,
+      'actor_type', 'ADMIN',
+      'admin_id', :adminId,
+      'actor_user_id', NULL,
+      'reason', :reason
+     ),
+     '$',
+     JSON_OBJECT(
+      'event_type', 'CANCEL_REQUESTED',
+      'actual_at', :actualAt,
+      'recorded_at', :recordedAt,
+      'actor_type', 'ADMIN',
+      'admin_id', :adminId,
+      'actor_user_id', NULL,
+      'reason', :reason
+     )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendAdminDeliveryFailedEvents(
+            @Param("orderId") Long orderId,
+            @Param("actualAt") String actualAt,
+            @Param("recordedAt") String recordedAt,
+            @Param("adminId") Long adminId,
+            @Param("reason") String reason,
+            @Param("now") LocalDateTime now
+    );
 
 }

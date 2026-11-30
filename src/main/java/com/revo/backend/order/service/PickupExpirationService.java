@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.service;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
@@ -31,15 +32,18 @@ public class PickupExpirationService {
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public PickupExpirationService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Transactional
@@ -72,7 +76,7 @@ public class PickupExpirationService {
                         .truncatedTo(ChronoUnit.MILLIS);
 
         LocalDateTime deadline =
-                order.getCreatedAt().plusHours(48);
+                order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes());
 
         // 4. Nếu đơn đã được xử lý bởi API khác,
         // hoặc chưa quá hạn, bỏ qua.

@@ -19,7 +19,6 @@ public record AdminDeliveryResponse(
         OffsetDateTime deliveredAt,
         OffsetDateTime codCollectedAt,
         boolean hasCancellationPending,
-        boolean hasPendingException,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
         List<OrderDetailResponse.ShippingEvent> shippingTimeline

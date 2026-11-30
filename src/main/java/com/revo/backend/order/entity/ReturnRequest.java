@@ -137,7 +137,8 @@ public class ReturnRequest {
     public void approve(
             User admin,
             String note,
-            LocalDateTime now
+            LocalDateTime now,
+            long handoverMinutes
     ) {
         if (status != ReturnStatus.PENDING) {
             throw new IllegalStateException(
@@ -204,31 +205,22 @@ public class ReturnRequest {
     }
 
     public void expireHandover(LocalDateTime now) {
-
         if (status != ReturnStatus.AWAITING_HANDOVER
                 || processedAt == null
                 || returnDeadline == null
                 || handedOverAt != null
                 || returnedAt != null
                 || !now.isAfter(returnDeadline)) {
-
             throw new IllegalStateException(
                     "Return handover cannot be expired"
             );
         }
-
-        if (!returnDeadline.equals(
-                processedAt.plusHours(48))) {
+        if (!returnDeadline.isAfter(processedAt)) {
             throw new IllegalStateException(
                     "Invalid return handover deadline"
             );
         }
-
         this.status = ReturnStatus.HANDOVER_EXPIRED;
-
-        // Giữ nguyên:
-        // processedBy, processedAt, adminReason,
-        // returnDeadline, handedOverAt, returnedAt.
     }
 
 }

@@ -1,0 +1,37 @@
+package com.revo.backend.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+public class OrderTimeoutConfig {
+    private final long purchaseRequestMinutes;
+    private final long pickupDeadlineMinutes;
+    private final long returnWindowMinutes;
+    private final long returnHandoverMinutes;
+    private final long autoCompleteMinutes;
+    private final long codSettleMinutes;
+
+    public OrderTimeoutConfig(
+            @Value("${app.timeout.purchase-request-minutes:2880}") long purchaseRequestMinutes,
+            @Value("${app.timeout.pickup-deadline-minutes:2880}") long pickupDeadlineMinutes,
+            @Value("${app.timeout.return-window-minutes:2880}") long returnWindowMinutes,
+            @Value("${app.timeout.return-handover-minutes:2880}") long returnHandoverMinutes,
+            @Value("${app.timeout.auto-complete-minutes:2880}") long autoCompleteMinutes,
+            @Value("${app.timeout.cod-settle-minutes:4320}") long codSettleMinutes
+    ) {
+        this.purchaseRequestMinutes = purchaseRequestMinutes;
+        this.pickupDeadlineMinutes = pickupDeadlineMinutes;
+        this.returnWindowMinutes = returnWindowMinutes;
+        this.returnHandoverMinutes = returnHandoverMinutes;
+        this.autoCompleteMinutes = autoCompleteMinutes;
+        this.codSettleMinutes = codSettleMinutes;
+    }
+
+    public long getPurchaseRequestMinutes() { return purchaseRequestMinutes; }
+    public long getPickupDeadlineMinutes() { return pickupDeadlineMinutes; }
+    public long getReturnWindowMinutes() { return returnWindowMinutes; }
+    public long getReturnHandoverMinutes() { return returnHandoverMinutes; }
+    public long getAutoCompleteMinutes() { return autoCompleteMinutes; }
+    public long getCodSettleMinutes() { return codSettleMinutes; }
+}

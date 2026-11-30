@@ -5,6 +5,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.order.dto.AdminPickupRequest;
 import com.revo.backend.order.dto.AdminPickupResponse;
 import com.revo.backend.order.dto.OrderDetailResponse;
@@ -32,16 +33,19 @@ public class AdminPickupService {
 
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     public AdminPickupService(
             OrderRepository orderRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.userRepository = userRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Transactional
@@ -137,7 +141,7 @@ public class AdminPickupService {
         }
 
         if (actualAt.isAfter(
-                order.getCreatedAt().plusHours(48)
+                order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
         )) {
             throw new BusinessException(
                     ErrorCode.PICKUP_DEADLINE_EXPIRED
@@ -232,7 +236,6 @@ public class AdminPickupService {
                 order.getTransactionPrice(),
                 utc(order.getPickedUpAt()),
                 utc(order.getDeliveredAt()),
-                sqlTrue(flags[3]),
                 sqlTrue(flags[2]),
                 utc(order.getCreatedAt()),
                 utc(order.getUpdatedAt()),

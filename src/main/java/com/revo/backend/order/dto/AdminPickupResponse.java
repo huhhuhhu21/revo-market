@@ -17,7 +17,6 @@ public record AdminPickupResponse(
         OffsetDateTime pickedUpAt,
         OffsetDateTime deliveredAt,
         boolean hasCancellationPending,
-        boolean hasPendingException,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
         List<OrderDetailResponse.ShippingEvent> shippingTimeline

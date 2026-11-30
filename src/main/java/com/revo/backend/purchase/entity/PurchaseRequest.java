@@ -56,6 +56,7 @@ public class PurchaseRequest {
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
+
     // pending_buyer_id là generated column của MySQL, không ánh xạ để ghi.
     protected PurchaseRequest() {}
 
@@ -69,7 +70,9 @@ public class PurchaseRequest {
             String deliveryProvince,
             String deliveryWard,
             String note,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            long expireMinutes
+
     ) {
         PurchaseRequest request = new PurchaseRequest();
         request.listing = listing;
@@ -83,7 +86,7 @@ public class PurchaseRequest {
         request.note = note;
         request.status = PurchaseRequestStatus.PENDING;
         request.createdAt = createdAt;
-        request.expiresAt = createdAt.plusHours(48);
+        request.expiresAt = createdAt.plusMinutes(expireMinutes);
         return request;
     }
 

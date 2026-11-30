@@ -849,8 +849,6 @@ public class AuthService {
         String newPasswordHash =
                 passwordEncoder.encode(newPassword);
 
-        user.updatePasswordHash(newPasswordHash);
-
 
         user.updatePasswordHash(newPasswordHash);
 

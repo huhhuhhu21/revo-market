@@ -25,7 +25,7 @@ public record AdminOrderPageResponse(
             OffsetDateTime pickedUpAt,
             OffsetDateTime deliveredAt,
             boolean hasCancellationPending,
-            boolean hasPendingException,
+
             OffsetDateTime createdAt
     ) {}
 }

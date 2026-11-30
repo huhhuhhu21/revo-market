@@ -3,6 +3,7 @@ package com.revo.backend.order.service;
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.order.dto.OrderCardResponse;
@@ -46,6 +47,7 @@ public class OrderService {
 
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -53,17 +55,18 @@ public class OrderService {
     public OrderService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
 
     private record OrderUiConditions(
             boolean activeReturn,
-            boolean blockingException,
             boolean cancelRequested
     ) {}
 
@@ -124,7 +127,7 @@ public class OrderService {
             if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
 
                 canCancel = !now.isAfter(
-                        order.getCreatedAt().plusHours(48)
+                        order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
                 );
 
             } else if (
@@ -145,8 +148,8 @@ public class OrderService {
                             && order.getStatus() == OrderStatus.DELIVERED
                             && order.getDeliveredAt() != null
                             && order.getCodStatus() == CodStatus.HELD
-                            && !condition.activeReturn()
-                            && !condition.blockingException();
+                            && !condition.activeReturn();
+
 
             result.add(
                     new OrderCardResponse(
@@ -253,8 +256,7 @@ public class OrderService {
                         orderId,
                         new OrderUiConditions(
                                 sqlTrue(row[1]),
-                                sqlTrue(row[2]),
-                                sqlTrue(row[3])
+                                sqlTrue(row[2])
                         )
                 );
             }
@@ -400,7 +402,7 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
 
             canCancel = !now.isAfter(
-                    order.getCreatedAt().plusHours(48)
+                    order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
             );
 
         } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
@@ -415,8 +417,7 @@ public class OrderService {
                         && order.getStatus() == OrderStatus.DELIVERED
                         && order.getDeliveredAt() != null
                         && order.getCodStatus() == CodStatus.HELD
-                        && !conditions.activeReturn()
-                        && !conditions.blockingException();
+                        && !conditions.activeReturn();
 
         // 9. Quyền yêu cầu trả hàng.
         // Đã COMPLETED sớm vẫn có thể trả trong 48 giờ.
@@ -428,7 +429,7 @@ public class OrderService {
                 order.getDeliveredAt() != null
                         && !now.isBefore(order.getDeliveredAt())
                         && !now.isAfter(
-                        order.getDeliveredAt().plusHours(48)
+                        order.getDeliveredAt().plusMinutes(timeoutConfig.getReturnWindowMinutes())
                 );
 
         boolean canRequestReturn =
@@ -437,8 +438,7 @@ public class OrderService {
                         && returnableStatus
                         && withinReturnWindow
                         && order.getCodStatus() == CodStatus.HELD
-                        && returnRequestId == null
-                        && !conditions.blockingException();
+                        && returnRequestId == null;
 
         // 10. Xác định người hủy nếu đã có.
         OrderDetailResponse.CancelActor canceledBy = null;
@@ -497,7 +497,7 @@ public class OrderService {
                         order.getDeliveryWard()
                 ),
 
-                utc(order.getCreatedAt().plusHours(48)),
+                utc(order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())),
                 utc(order.getPickedUpAt()),
                 utc(order.getDeliveredAt()),
                 utc(order.getCompletedAt()),
@@ -684,7 +684,7 @@ public class OrderService {
         // 5. Nhánh A: Chưa bàn giao hàng.
         if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
 
-            if (now.isAfter(order.getCreatedAt().plusHours(48))
+            if (now.isAfter(order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()))
                     || order.getPickedUpAt() != null
                     || order.getCodStatus()
                     != CodStatus.NOT_COLLECTED) {

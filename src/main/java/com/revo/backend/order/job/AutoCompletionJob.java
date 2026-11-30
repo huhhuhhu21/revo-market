@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.job;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.service.AutoCompletionService;
 
@@ -25,18 +26,21 @@ public class AutoCompletionJob {
 
     private final OrderRepository orderRepository;
     private final AutoCompletionService service;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public AutoCompletionJob(
             OrderRepository orderRepository,
-            AutoCompletionService service
+            AutoCompletionService service,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.service = service;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Scheduled(
             initialDelay = 20_000,
-            fixedDelay = 60_000
+            fixedDelayString = "${app.jobs.fixed-delay-ms:60000}"
     )
     public void run() {
 
@@ -44,8 +48,7 @@ public class AutoCompletionJob {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        LocalDateTime cutoff =
-                now.minusHours(48);
+        LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getAutoCompleteMinutes());
 
         // 1. Tìm tối đa 100 đơn đủ điều kiện.
         List<Long> orderIds;

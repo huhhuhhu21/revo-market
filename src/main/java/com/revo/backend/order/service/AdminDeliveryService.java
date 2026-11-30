@@ -7,6 +7,7 @@ import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.order.dto.AdminDeliveryFailedRequest;
 import com.revo.backend.order.dto.AdminDeliveryRequest;
 import com.revo.backend.order.dto.AdminDeliveryResponse;
 import com.revo.backend.order.dto.OrderDetailResponse;
@@ -146,7 +147,7 @@ public class AdminDeliveryService {
 
         Object[] conditions = conditionRows.get(0);
 
-        if (sqlTrue(conditions[3])) {
+        if (sqlTrue(conditions[2])) {
             throw new BusinessException(
                     ErrorCode.DELIVERY_HAS_PENDING_CANCELLATION
             );
@@ -259,7 +260,6 @@ public class AdminDeliveryService {
                 utc(order.getPickedUpAt()),
                 utc(order.getDeliveredAt()),
                 utc(order.getCodCollectedAt()),
-                sqlTrue(flags[3]),
                 sqlTrue(flags[2]),
                 utc(order.getCreatedAt()),
                 utc(order.getUpdatedAt()),
@@ -314,5 +314,76 @@ public class AdminDeliveryService {
         }
 
         return false;
+    }
+
+    @Transactional
+    public AdminDeliveryResponse markDeliveryFailed(
+            Long adminId,
+            String rawOrderId,
+            AdminDeliveryFailedRequest request
+    ) {
+        Long orderId = parseOrderId(rawOrderId);
+        if (request == null || request.actualAt() == null || request.reason() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String reason = request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        User admin = userRepository.findById(adminId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+        if (admin.getRole() != User.Role.ADMIN || admin.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+
+        LocalDateTime recordedAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime actualAt = request.actualAt()
+                .withOffsetSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime()
+                .truncatedTo(ChronoUnit.MILLIS);
+
+        if (actualAt.isAfter(recordedAt)) {
+            throw new BusinessException(ErrorCode.DELIVERY_TIME_INVALID);
+        }
+        if (order.getStatus() != OrderStatus.IN_TRANSIT
+                || order.getPickedUpAt() == null
+                || order.getDeliveredAt() != null
+                || order.getCodStatus() != CodStatus.NOT_COLLECTED
+                || order.getCanceledAt() != null) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_DELIVERY);
+        }
+        if (actualAt.isBefore(order.getPickedUpAt())) {
+            throw new BusinessException(ErrorCode.DELIVERY_TIME_INVALID);
+        }
+
+        // Chống trùng (Idempotency): nếu đã có yêu cầu hủy chờ chuyển hoàn
+        List<Object[]> previous = orderRepository.findCancellationRequests(orderId);
+        if (!previous.isEmpty()) {
+            String previousReason = previous.get(0)[1] == null ? null : previous.get(0)[1].toString();
+            if (Objects.equals(reason, previousReason)) {
+                return buildResponse(order);
+            }
+            throw new BusinessException(ErrorCode.CANCELLATION_ALREADY_PENDING);
+        }
+
+        int updated = orderRepository.appendAdminDeliveryFailedEvents(
+                orderId,
+                utc(actualAt).toString(),
+                utc(recordedAt).toString(),
+                adminId,
+                reason,
+                recordedAt
+        );
+        if (updated != 1) {
+            throw new IllegalStateException("Cannot append delivery failed events");
+        }
+        entityManager.refresh(order);
+        notificationRepository.saveAll(List.of(
+                Notification.deliveryFailed(order.getBuyer(), orderId),
+                Notification.deliveryFailed(order.getSeller(), orderId)
+        ));
+        return buildResponse(order);
     }
 }

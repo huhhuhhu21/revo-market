@@ -1,5 +1,6 @@
 package com.revo.backend.order.controller;
 
+import com.revo.backend.order.dto.AdminDeliveryFailedRequest;
 import com.revo.backend.order.dto.AdminDeliveryRequest;
 import com.revo.backend.order.dto.AdminDeliveryResponse;
 import com.revo.backend.order.service.AdminDeliveryService;
@@ -28,6 +29,18 @@ public class AdminDeliveryController {
         Long adminId = Long.parseLong(jwt.getSubject());
         return ResponseEntity.ok(
                 deliveryService.deliver(adminId, orderId, request)
+        );
+    }
+
+    @PostMapping("/{orderId}/delivery-failed")
+    public ResponseEntity<AdminDeliveryResponse> markDeliveryFailed(
+            @PathVariable String orderId,
+            @Valid @RequestBody AdminDeliveryFailedRequest request,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Long adminId = Long.parseLong(jwt.getSubject());
+        return ResponseEntity.ok(
+                deliveryService.markDeliveryFailed(adminId, orderId, request)
         );
     }
 }

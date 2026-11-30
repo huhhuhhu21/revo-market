@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.service;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 
@@ -27,15 +28,18 @@ public class CodSettlementService {
     private final OrderRepository orderRepository;
     private final ReturnRequestRepository returnRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public CodSettlementService(
             OrderRepository orderRepository,
             ReturnRequestRepository returnRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.returnRepository = returnRepository;
         this.notificationRepository = notificationRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Transactional
@@ -74,7 +78,7 @@ public class CodSettlementService {
         }
 
         // 4. Chưa đủ 72 giờ thì không quyết toán.
-        if (now.isBefore(deliveredAt.plusHours(72))) {
+        if (now.isBefore(deliveredAt.plusMinutes(timeoutConfig.getCodSettleMinutes()))) {
             return false;
         }
 
@@ -145,7 +149,7 @@ public class CodSettlementService {
 
         // 8. Cập nhật Order:
         // COD HELD -> SETTLED.
-        order.settleCod(now);
+        order.settleCod(now, timeoutConfig.getCodSettleMinutes());
         orderRepository.saveAndFlush(order);
 
         // 9. Ghi sự kiện COD_SETTLED.

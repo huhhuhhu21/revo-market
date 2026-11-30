@@ -7,6 +7,7 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.media.service.MediaService;
 import com.revo.backend.media.service.MediaService.ReturnEvidenceTicket;
@@ -64,6 +65,7 @@ public class ReturnRequestService {
     private final NotificationRepository notificationRepository;
     private final MediaService mediaService;
     private final ListingRepository listingRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public ReturnRequestService(
             OrderRepository orderRepository,
@@ -71,7 +73,8 @@ public class ReturnRequestService {
             UserRepository userRepository,
             NotificationRepository notificationRepository,
             MediaService mediaService,
-            ListingRepository listingRepository
+            ListingRepository listingRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.returnRepository = returnRepository;
@@ -79,6 +82,7 @@ public class ReturnRequestService {
         this.notificationRepository = notificationRepository;
         this.mediaService = mediaService;
         this.listingRepository = listingRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
     public record CreateResult(
@@ -198,7 +202,9 @@ public class ReturnRequestService {
         // 8. Kiểm tra hạn 48 giờ.
         // Đúng mốc deadline vẫn hợp lệ.
         LocalDateTime deadline =
-                order.getDeliveredAt().plusHours(48);
+                order.getDeliveredAt().plusMinutes(
+                        timeoutConfig.getReturnWindowMinutes()
+                );
 
         if (now.isAfter(deadline)) {
             throw new BusinessException(
@@ -630,7 +636,12 @@ public class ReturnRequestService {
                         .truncatedTo(ChronoUnit.MILLIS);
 
         // 11. Cập nhật ReturnRequest.
-        returnRequest.approve(admin, note, now);
+        returnRequest.approve(
+                admin,
+                note,
+                now,
+                timeoutConfig.getReturnHandoverMinutes()
+        );
 
         returnRepository.saveAndFlush(returnRequest);
 
@@ -751,8 +762,9 @@ public class ReturnRequestService {
 
         LocalDateTime approvedAt = returnRequest.getProcessedAt();
         LocalDateTime deadline = returnRequest.getReturnDeadline();
-        if (approvedAt == null || deadline == null
-                || !deadline.equals(approvedAt.plusHours(48))) {
+        if (approvedAt == null
+                || deadline == null
+                || !deadline.isAfter(approvedAt)) {
             throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
         }
         if (actualAt.isBefore(approvedAt)) {

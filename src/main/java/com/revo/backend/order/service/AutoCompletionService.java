@@ -1,6 +1,7 @@
 
 package com.revo.backend.order.service;
 
+import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
@@ -33,17 +34,20 @@ public class AutoCompletionService {
     private final ReturnRequestRepository returnRepository;
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderTimeoutConfig timeoutConfig;
 
     public AutoCompletionService(
             OrderRepository orderRepository,
             ReturnRequestRepository returnRepository,
             ListingRepository listingRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
         this.returnRepository = returnRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
+        this.timeoutConfig = timeoutConfig;
     }
 
     @Transactional
@@ -81,8 +85,7 @@ public class AutoCompletionService {
             );
         }
 
-        LocalDateTime deadline =
-                deliveredAt.plusHours(48);
+        LocalDateTime deadline = deliveredAt.plusMinutes(timeoutConfig.getAutoCompleteMinutes());
 
         // Chưa đủ 48 giờ thì không hoàn thành.
         if (now.isBefore(deadline)) {
