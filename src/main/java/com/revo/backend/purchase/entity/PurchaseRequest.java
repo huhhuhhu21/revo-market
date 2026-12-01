@@ -2,6 +2,7 @@ package com.revo.backend.purchase.entity;
 
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.listing.entity.ProductListing;
+import com.revo.backend.order.entity.PaymentMethod;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;
@@ -56,6 +57,11 @@ public class PurchaseRequest {
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", nullable = false, length = 16)
+    private PaymentMethod paymentMethod = PaymentMethod.COD;
+
+
 
     // pending_buyer_id là generated column của MySQL, không ánh xạ để ghi.
     protected PurchaseRequest() {}
@@ -71,7 +77,8 @@ public class PurchaseRequest {
             String deliveryWard,
             String note,
             LocalDateTime createdAt,
-            long expireMinutes
+            long expireMinutes,
+            PaymentMethod paymentMethod
 
     ) {
         PurchaseRequest request = new PurchaseRequest();
@@ -87,7 +94,12 @@ public class PurchaseRequest {
         request.status = PurchaseRequestStatus.PENDING;
         request.createdAt = createdAt;
         request.expiresAt = createdAt.plusMinutes(expireMinutes);
+        request.paymentMethod = paymentMethod == null ? PaymentMethod.COD : paymentMethod;
         return request;
+    }
+
+    public PaymentMethod getPaymentMethod() {
+        return paymentMethod;
     }
 
     public Long getId() { return id; }

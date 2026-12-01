@@ -246,16 +246,11 @@ public class AdminReturnShippingService {
 
         // 12. Có dấu vết giao/thu COD:
         // tạo ngoại lệ DELIVERY và trả 409 sau commit.
-        boolean deliveryConflict =
-                order.getDeliveredAt() != null
-                        || order.getCodCollectedAt() != null
-                        || order.getCodSettledAt() != null
-                        || order.getCodRefundedAt() != null
-                        || order.getCodStatus()
-                        != CodStatus.NOT_COLLECTED
-                        || orderRepository.countDeliveryEvidence(
-                        orderId
-                ) > 0;
+        boolean deliveryConflict = order.getDeliveredAt() != null
+                || order.getCodSettledAt() != null
+                || order.getCodRefundedAt() != null
+                || !order.isValidPreDeliveryPaymentState()
+                || orderRepository.countDeliveryEvidence(orderId) > 0;
 
         if (deliveryConflict) {
             // Không tạo ngoại lệ: từ chối ngay, đơn/COD không thay đổi.

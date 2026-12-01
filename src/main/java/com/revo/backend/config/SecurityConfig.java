@@ -57,7 +57,6 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
-
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -68,13 +67,10 @@ public class SecurityConfig {
                                 "/api/v1/auth/password/forgot",
                                 "/api/v1/auth/password/reset"
                         ).permitAll()
-
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/users/me/listings"
                         ).authenticated()
-
-
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/categories",
@@ -83,16 +79,20 @@ public class SecurityConfig {
                                 "/api/v1/users/{userId}/public-profile",
                                 "/api/v1/users/{userId}/listings"
                         ).permitAll()
-
+                        // --- THÊM ĐOẠN NÀY CHO VNPAY CALLBACK ---
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/v1/payments/vnpay-ipn",
+                                "/api/v1/payments/vnpay-return"
+                        ).permitAll()
+                        // ----------------------------------------
                         .requestMatchers(
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
                         ).permitAll()
-
                         .requestMatchers("/api/v1/admin/**")
                         .hasRole("ADMIN")
-
                         .anyRequest().authenticated()
                 )
 

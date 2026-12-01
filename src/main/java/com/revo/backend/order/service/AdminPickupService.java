@@ -116,12 +116,17 @@ public class AdminPickupService {
 
         // 6. Kiểm tra trạng thái đơn và COD.
         if (order.getStatus() != OrderStatus.PENDING_PICKUP
-                || order.getCodStatus() != CodStatus.NOT_COLLECTED
+                || !order.isValidPreDeliveryPaymentState()
                 || order.getCanceledAt() != null) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_PICKUP);
+        }
 
-            throw new BusinessException(
-                    ErrorCode.ORDER_NOT_READY_FOR_PICKUP
-            );
+        LocalDateTime pickupBase = order.getPickupBaseTime();
+        if (actualAt.isBefore(pickupBase)) {
+            throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
+        }
+        if (actualAt.isAfter(pickupBase.plusMinutes(timeoutConfig.getPickupDeadlineMinutes()))) {
+            throw new BusinessException(ErrorCode.PICKUP_DEADLINE_EXPIRED);
         }
 
         // 7. Không tiếp nhận khi người tham gia bị hạn chế.

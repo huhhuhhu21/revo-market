@@ -118,13 +118,10 @@ public class AdminDeliveryService {
         // 5. Kiểm tra trạng thái.
         if (order.getStatus() != OrderStatus.IN_TRANSIT
                 || order.getPickedUpAt() == null
-                || order.getCodStatus() != CodStatus.NOT_COLLECTED
-                || order.getCodCollectedAt() != null
+                || order.getDeliveredAt() != null
+                || !order.isValidPreDeliveryPaymentState()
                 || order.getCanceledAt() != null) {
-
-            throw new BusinessException(
-                    ErrorCode.ORDER_NOT_READY_FOR_DELIVERY
-            );
+            throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_DELIVERY);
         }
 
         if (actualAt.isBefore(order.getPickedUpAt())) {
@@ -347,13 +344,15 @@ public class AdminDeliveryService {
         if (actualAt.isAfter(recordedAt)) {
             throw new BusinessException(ErrorCode.DELIVERY_TIME_INVALID);
         }
+
         if (order.getStatus() != OrderStatus.IN_TRANSIT
                 || order.getPickedUpAt() == null
                 || order.getDeliveredAt() != null
-                || order.getCodStatus() != CodStatus.NOT_COLLECTED
+                || !order.isValidPreDeliveryPaymentState()
                 || order.getCanceledAt() != null) {
             throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_DELIVERY);
         }
+
         if (actualAt.isBefore(order.getPickedUpAt())) {
             throw new BusinessException(ErrorCode.DELIVERY_TIME_INVALID);
         }

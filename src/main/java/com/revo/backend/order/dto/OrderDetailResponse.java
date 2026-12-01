@@ -2,6 +2,7 @@ package com.revo.backend.order.dto;
 
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.OrderStatus;
+import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
 import java.time.OffsetDateTime;
@@ -16,6 +17,7 @@ public record OrderDetailResponse(
         PurchaseRequestResponse.Party seller,
 
         Long transactionPrice,
+        PaymentMethod paymentMethod,
         Long shippingFee,
         Long codAmount,
 
@@ -25,6 +27,7 @@ public record OrderDetailResponse(
         PurchaseRequestResponse.DeliveryContact deliveryContact,
 
         OffsetDateTime pickupDeadline,
+        OffsetDateTime paymentExpiresAt,
         OffsetDateTime pickedUpAt,
         OffsetDateTime deliveredAt,
         OffsetDateTime completedAt,
@@ -45,6 +48,7 @@ public record OrderDetailResponse(
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
 
+        boolean canPay,
         boolean canCancel,
         boolean canConfirmCompletion,
         boolean canRequestReturn

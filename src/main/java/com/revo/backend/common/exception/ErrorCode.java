@@ -600,7 +600,22 @@ public enum ErrorCode {
             HttpStatus.CONFLICT,
             "Trạng thái tài khoản không khớp "
                     + "với lịch sử hạn chế đang hiệu lực."
-    );;
+    ),
+    INVALID_PAYMENT_METHOD(
+            HttpStatus.BAD_REQUEST,
+            "Phương thức thanh toán không hợp lệ."),
+
+    ONLY_BUYER_CAN_PAY(
+            HttpStatus.FORBIDDEN,
+            "Chỉ người mua của đơn hàng" +
+                    " mới được thanh toán."),
+
+    ORDER_NOT_PENDING_PAYMENT(
+            HttpStatus.CONFLICT,
+            "Đơn hàng không ở trạng thái chờ thanh toán."),
+
+    PAYMENT_EXPIRED(HttpStatus.CONFLICT,
+            "Đơn hàng đã hết thời hạn thanh toán.");
 
 
     private final HttpStatus httpStatus;

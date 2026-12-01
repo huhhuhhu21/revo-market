@@ -10,6 +10,8 @@ import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.order.entity.OrderStatus;
+import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 import com.revo.backend.purchase.entity.PurchaseRequest;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import com.revo.backend.purchase.dto.SentPurchaseRequestItem;
@@ -130,11 +133,25 @@ public class PurchaseRequestService {
             throw new BusinessException(ErrorCode.PURCHASE_REQUEST_ALREADY_PENDING);
         }
 
+        PaymentMethod paymentMethod = input.paymentMethod() == null
+                ? PaymentMethod.COD
+                : input.paymentMethod();
+
         PurchaseRequest request = PurchaseRequest.create(
-                listing, buyer, input.offeredPrice(), recipientName,
-                recipientPhone, addressLine, province, ward, note, now,
-                timeoutConfig.getPurchaseRequestMinutes()
+                listing,
+                buyer,
+                input.offeredPrice(),
+                recipientName,
+                recipientPhone,
+                addressLine,
+                province,
+                ward,
+                note,
+                now,
+                timeoutConfig.getPurchaseRequestMinutes(),
+                paymentMethod
         );
+
 
         try {
             request = purchaseRequestRepository.saveAndFlush(request);
@@ -409,7 +426,8 @@ public class PurchaseRequestService {
         boolean activeOrder =
                 orderLink != null
                         && (
-                        "PENDING_PICKUP".equals(orderLink.status())
+                        "PENDING_PAYMENT".equals(orderLink.status())
+                                || "PENDING_PICKUP".equals(orderLink.status())
                                 || "IN_TRANSIT".equals(orderLink.status())
                                 || "DELIVERED".equals(orderLink.status())
                 );
@@ -558,6 +576,7 @@ public class PurchaseRequestService {
                 ),
 
                 request.getOfferedPrice(),
+                request.getPaymentMethod(),
                 request.getNote(),
                 status,
 
@@ -753,7 +772,8 @@ public class PurchaseRequestService {
         Order newOrder = Order.fromAcceptedRequest(
                 request,
                 seller,
-                now
+                now,
+                timeoutConfig.getPaymentMinutes()
         );
 
         try {
@@ -857,10 +877,16 @@ public class PurchaseRequestService {
     }
 
     private AcceptPurchaseRequestResponse toAcceptResponse(
-            PurchaseRequest request,
-            Order order
+            PurchaseRequest request, Order order
     ) {
         LocalDateTime createdAt = order.getCreatedAt();
+        OffsetDateTime pickupDeadline = order.getStatus() == OrderStatus.PENDING_PICKUP
+                ? createdAt.plusMinutes(timeoutConfig.getPickupDeadlineMinutes()).atOffset(ZoneOffset.UTC)
+                : null;
+        OffsetDateTime paymentExpiresAt = order.getPaymentExpiresAt() == null
+                ? null
+                : order.getPaymentExpiresAt().atOffset(ZoneOffset.UTC);
+
         return new AcceptPurchaseRequestResponse(
                 request.getId(),
                 PurchaseRequestStatus.ACCEPTED,
@@ -868,12 +894,13 @@ public class PurchaseRequestService {
                         order.getId(),
                         order.getStatus(),
                         order.getCodStatus(),
+                        order.getPaymentMethod(),
                         order.getTransactionPrice(),
                         order.getShippingFee(),
                         order.getCodAmount(),
                         createdAt.atOffset(ZoneOffset.UTC),
-                        createdAt.plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
-                                .atOffset(ZoneOffset.UTC)
+                        pickupDeadline,
+                        paymentExpiresAt
                 )
         );
     }

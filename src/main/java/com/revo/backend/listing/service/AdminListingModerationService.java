@@ -98,7 +98,8 @@ public class AdminListingModerationService {
                         List.of(
                                 OrderStatus.PENDING_PICKUP,
                                 OrderStatus.IN_TRANSIT,
-                                OrderStatus.DELIVERED
+                                OrderStatus.DELIVERED,
+                                OrderStatus.PENDING_PAYMENT
                         )
                 );
 

@@ -1,5 +1,6 @@
 package com.revo.backend.purchase.dto;
 
+import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 
@@ -13,6 +14,7 @@ public record PurchaseRequestResponse(
         Party buyer,
         Party seller,
         Long offeredPrice,
+        PaymentMethod paymentMethod,
         String note,
         PurchaseRequestStatus status,
         DeliveryContact deliveryContact,
@@ -44,6 +46,7 @@ public record PurchaseRequestResponse(
                 new Party(buyer.getId(), buyer.getFullName()),
                 new Party(seller.getId(), seller.getFullName()),
                 request.getOfferedPrice(),
+                request.getPaymentMethod(),
                 request.getNote(),
                 request.getStatus(),
                 new DeliveryContact(

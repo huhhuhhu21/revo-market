@@ -13,6 +13,7 @@ import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
+import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 
 import org.springframework.stereotype.Service;
@@ -29,17 +30,20 @@ public class ListingTransactionEffectService {
     private final PurchaseRequestRepository requestRepository;
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
+    private final PaymentTransactionRepository txRepository;
 
     public ListingTransactionEffectService(
             OrderRepository orderRepository,
             PurchaseRequestRepository requestRepository,
             UserRepository userRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            PaymentTransactionRepository txRepository
     ) {
         this.orderRepository = orderRepository;
         this.requestRepository = requestRepository;
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
+        this.txRepository = txRepository;
     }
 
     public record Effects(
@@ -112,10 +116,13 @@ public class ListingTransactionEffectService {
                 );
             }
 
-            if (order.getStatus()
-                    == OrderStatus.PENDING_PICKUP) {
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT
+                    || order.getStatus() == OrderStatus.PENDING_PICKUP) {
 
-                // Chưa tiếp nhận: hủy ngay.
+                boolean wasPendingPayment =
+                        order.getStatus() == OrderStatus.PENDING_PAYMENT;
+
+                // Chưa tiếp nhận: hủy ngay (đơn ONLINE đã HELD sẽ tự chuyển REFUNDED).
                 order.cancelBeforePickup(
                         null,
                         reason,
@@ -125,6 +132,10 @@ public class ListingTransactionEffectService {
                 listing.releaseAfterCancellation();
 
                 orderRepository.saveAndFlush(order);
+
+                if (wasPendingPayment) {
+                    txRepository.expirePendingByOrderId(order.getId());
+                }
 
                 int updated = orderRepository.appendShippingEvent(
                         order.getId(),

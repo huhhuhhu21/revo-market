@@ -75,35 +75,24 @@ public class PickupExpirationService {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        LocalDateTime deadline =
-                order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes());
 
         // 4. Nếu đơn đã được xử lý bởi API khác,
         // hoặc chưa quá hạn, bỏ qua.
-        if (order.getStatus()
-                != OrderStatus.PENDING_PICKUP) {
+        LocalDateTime deadline = order.getPickupBaseTime()
+                .plusMinutes(timeoutConfig.getPickupDeadlineMinutes());
+
+        if (order.getStatus() != OrderStatus.PENDING_PICKUP || !now.isAfter(deadline)) {
             return false;
         }
 
-        if (!now.isAfter(deadline)) {
-            return false;
-        }
-
-        // 5. Không thay đổi đơn có dữ liệu mâu thuẫn.
         if (order.getPickedUpAt() != null
                 || order.getDeliveredAt() != null
                 || order.getCompletedAt() != null
                 || order.getCanceledAt() != null
-                || order.getCodStatus()
-                != CodStatus.NOT_COLLECTED
-                || order.getCodCollectedAt() != null
+                || !order.isValidPreDeliveryPaymentState()
                 || order.getCodSettledAt() != null
                 || order.getCodRefundedAt() != null) {
-
-            throw new IllegalStateException(
-                    "Inconsistent pending pickup order: "
-                            + orderId
-            );
+            throw new IllegalStateException("Inconsistent pending pickup order: " + orderId);
         }
 
         // 6. Bài phải đang nằm trong giao dịch.

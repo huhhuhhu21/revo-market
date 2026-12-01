@@ -414,4 +414,19 @@ public class Notification {
         return n;
     }
 
+    public static Notification paymentSucceeded(
+            User recipient,
+            Long orderId,
+            boolean isBuyer
+    ) {
+        Notification notification = new Notification();
+        notification.user = recipient;
+        notification.type = "PAYMENT_SUCCEEDED";
+        notification.content = isBuyer
+                ? "Thanh toán trực tuyến thành công. Đơn hàng đang chờ người bán bàn giao."
+                : "Người mua đã thanh toán trực tuyến thành công. Vui lòng bàn giao hàng trong thời hạn quy định.";
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+        return notification;
+    }
 }

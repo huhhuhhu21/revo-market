@@ -97,42 +97,14 @@ public class Order {
     @Column(name = "cod_refunded_at")
     private LocalDateTime codRefundedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", nullable = false, length = 16)
+    private PaymentMethod paymentMethod = PaymentMethod.COD;
+
+    @Column(name = "payment_expires_at")
+    private LocalDateTime paymentExpiresAt;
+
     protected Order() {}
-
-    public static Order fromAcceptedRequest(
-            PurchaseRequest request,
-            User seller,
-            LocalDateTime now
-    ) {
-        Order order = new Order();
-
-        order.purchaseRequest = request;
-        order.listing = request.getListing();
-        order.buyer = request.getBuyer();
-        order.seller = seller;
-
-        order.transactionPrice = request.getOfferedPrice();
-        order.shippingFee = 0L;
-        order.codAmount = request.getOfferedPrice();
-
-        // Snapshot giao nhận, không lấy động từ hồ sơ.
-        order.recipientName = request.getRecipientName();
-        order.recipientPhone = request.getRecipientPhone();
-        order.deliveryAddressLine =
-                request.getDeliveryAddressLine();
-        order.deliveryProvince =
-                request.getDeliveryProvince();
-        order.deliveryWard =
-                request.getDeliveryWard();
-
-        order.status = OrderStatus.PENDING_PICKUP;
-        order.codStatus = CodStatus.NOT_COLLECTED;
-
-        order.createdAt = now;
-        order.updatedAt = now;
-
-        return order;
-    }
 
     public Long getId() {
         return id;
@@ -237,22 +209,75 @@ public class Order {
         return deliveryWard;
     }
 
+    public LocalDateTime getPaymentExpiresAt() {
+        return paymentExpiresAt;
+    }
 
-    public void cancelBeforePickup(
-            User actor,
-            String reason,
-            LocalDateTime now
+    public PaymentMethod getPaymentMethod() {
+        return paymentMethod;
+    }
+
+    public static Order fromAcceptedRequest(
+            PurchaseRequest request,
+            User seller,
+            LocalDateTime now,
+            long paymentMinutes
     ) {
-        if (status != OrderStatus.PENDING_PICKUP
-                || pickedUpAt != null
-                || codStatus != CodStatus.NOT_COLLECTED) {
-            throw new IllegalStateException(
-                    "Order cannot be canceled before pickup"
-            );
+        Order order = new Order();
+        order.purchaseRequest = request;
+        order.listing = request.getListing();
+        order.buyer = request.getBuyer();
+        order.seller = seller;
+        order.transactionPrice = request.getOfferedPrice();
+        order.paymentMethod = request.getPaymentMethod();
+        order.shippingFee = 0L;
+        order.codAmount = request.getOfferedPrice();
+        order.recipientName = request.getRecipientName();
+        order.recipientPhone = request.getRecipientPhone();
+        order.deliveryAddressLine = request.getDeliveryAddressLine();
+        order.deliveryProvince = request.getDeliveryProvince();
+        order.deliveryWard = request.getDeliveryWard();
+        if (order.paymentMethod == PaymentMethod.ONLINE) {
+            order.status = OrderStatus.PENDING_PAYMENT;
+            order.paymentExpiresAt = now.plusMinutes(paymentMinutes);
+        } else {
+            order.status = OrderStatus.PENDING_PICKUP;
+            order.paymentExpiresAt = null;
         }
+        order.codStatus = CodStatus.NOT_COLLECTED;
+        order.createdAt = now;
+        order.updatedAt = now;
+        return order;
+    }
 
+    public void markPaymentSucceeded(LocalDateTime now) {
+        if (paymentMethod != PaymentMethod.ONLINE
+                || status != OrderStatus.PENDING_PAYMENT
+                || codStatus != CodStatus.NOT_COLLECTED) {
+            throw new IllegalStateException("Order is not awaiting online payment");
+        }
+        this.status = OrderStatus.PENDING_PICKUP;
+        this.codStatus = CodStatus.HELD;
+        this.codCollectedAt = now;
+        this.updatedAt = now;
+    }
+
+    public void cancelBeforePickup(User actor, String reason, LocalDateTime now) {
+        boolean validPendingPayment = status == OrderStatus.PENDING_PAYMENT
+                && codStatus == CodStatus.NOT_COLLECTED;
+        boolean validPendingPickup = status == OrderStatus.PENDING_PICKUP
+                && pickedUpAt == null
+                && (codStatus == CodStatus.NOT_COLLECTED || codStatus == CodStatus.HELD);
+        if (!validPendingPayment && !validPendingPickup) {
+            throw new IllegalStateException("Order cannot be canceled before pickup");
+        }
         this.status = OrderStatus.CANCELED;
-        this.codStatus = CodStatus.NO_COLLECTION;
+        if (this.codStatus == CodStatus.HELD) {
+            this.codStatus = CodStatus.REFUNDED;
+            this.codRefundedAt = now;
+        } else {
+            this.codStatus = CodStatus.NO_COLLECTION;
+        }
         this.canceledBy = actor;
         this.cancelReason = reason;
         this.canceledAt = now;
@@ -260,47 +285,39 @@ public class Order {
     }
 
 
-    public void recordPickedUp(
-            LocalDateTime actualAt,
-            LocalDateTime recordedAt
-    ) {
-        if (status != OrderStatus.PENDING_PICKUP
-                || pickedUpAt != null
-                || codStatus != CodStatus.NOT_COLLECTED) {
-            throw new IllegalStateException(
-                    "Order is not ready for pickup"
-            );
-        }
+    public void recordPickedUp(LocalDateTime actualAt, LocalDateTime recordedAt) {
+        boolean validCod = (paymentMethod == PaymentMethod.COD
+                && codStatus == CodStatus.NOT_COLLECTED)
+                || (paymentMethod == PaymentMethod.ONLINE
+                && codStatus == CodStatus.HELD);
 
+        if (status != OrderStatus.PENDING_PICKUP || pickedUpAt != null || !validCod) {
+            throw new IllegalStateException("Order is not ready for pickup");
+        }
         this.pickedUpAt = actualAt;
         this.status = OrderStatus.IN_TRANSIT;
         this.updatedAt = recordedAt;
-
-        // COD chưa được thu tại bước tiếp nhận.
-        // Không thay đổi codStatus hoặc codAmount.
     }
 
-    public void recordDelivered(
-            LocalDateTime actualAt,
-            LocalDateTime recordedAt
-    ) {
-        if (status != OrderStatus.IN_TRANSIT
-                || pickedUpAt == null
-                || deliveredAt != null
-                || codStatus != CodStatus.NOT_COLLECTED
-                || codCollectedAt != null) {
-            throw new IllegalStateException(
-                    "Order is not ready for delivery"
-            );
+    public void recordDelivered(LocalDateTime actualAt, LocalDateTime recordedAt) {
+        boolean validCod = (paymentMethod == PaymentMethod.COD
+                && codStatus == CodStatus.NOT_COLLECTED && codCollectedAt == null)
+                || (paymentMethod == PaymentMethod.ONLINE
+                && codStatus == CodStatus.HELD && codCollectedAt != null);
+
+        if (status != OrderStatus.IN_TRANSIT || pickedUpAt == null
+                || deliveredAt != null || !validCod) {
+            throw new IllegalStateException("Order is not ready for delivery");
         }
 
         this.deliveredAt = actualAt;
-        this.codCollectedAt = recordedAt;
         this.status = OrderStatus.DELIVERED;
-        this.codStatus = CodStatus.HELD;
-        this.updatedAt = recordedAt;
 
-        // Giữ nguyên codAmount và transactionPrice.
+        if (paymentMethod == PaymentMethod.COD) {
+            this.codCollectedAt = recordedAt;
+            this.codStatus = CodStatus.HELD;
+        }
+        this.updatedAt = recordedAt;
     }
 
 
@@ -351,29 +368,30 @@ public class Order {
             String reason,
             LocalDateTime recordedAt
     ) {
-        if (status != OrderStatus.IN_TRANSIT
-                || pickedUpAt == null
-                || deliveredAt != null
-                || canceledAt != null
-                || codStatus != CodStatus.NOT_COLLECTED
-                || codCollectedAt != null
-                || codSettledAt != null
-                || codRefundedAt != null) {
-            throw new IllegalStateException(
-                    "Order cannot complete return shipping"
-            );
+        boolean validCod = (paymentMethod == PaymentMethod.COD
+                && codStatus == CodStatus.NOT_COLLECTED && codCollectedAt == null)
+                || (paymentMethod == PaymentMethod.ONLINE
+                && codStatus == CodStatus.HELD && codCollectedAt != null);
+
+        if (status != OrderStatus.IN_TRANSIT || pickedUpAt == null
+                || deliveredAt != null || canceledAt != null
+                || codSettledAt != null || codRefundedAt != null || !validCod) {
+            throw new IllegalStateException("Order cannot complete return shipping");
         }
 
         this.status = OrderStatus.CANCELED;
-        this.codStatus = CodStatus.NO_COLLECTION;
+
+        if (paymentMethod == PaymentMethod.ONLINE) {
+            this.codStatus = CodStatus.REFUNDED;
+            this.codRefundedAt = recordedAt;
+        } else {
+            this.codStatus = CodStatus.NO_COLLECTION;
+        }
 
         this.canceledBy = cancellationActor;
         this.cancelReason = reason;
         this.canceledAt = recordedAt;
         this.updatedAt = recordedAt;
-
-        // COD chưa được thu, vì thế không hoàn COD.
-        // Giữ nguyên pickedUpAt và lịch sử vận chuyển.
     }
 
 
@@ -404,6 +422,20 @@ public class Order {
         // completedAt
         // deliveredAt
         // codCollectedAt
+    }
+
+    public boolean isValidPreDeliveryPaymentState() {
+        if (paymentMethod == PaymentMethod.ONLINE) {
+            return codStatus == CodStatus.HELD && codCollectedAt != null;
+        }
+        return codStatus == CodStatus.NOT_COLLECTED && codCollectedAt == null;
+    }
+
+    public LocalDateTime getPickupBaseTime() {
+        if (paymentMethod == PaymentMethod.ONLINE && codCollectedAt != null) {
+            return codCollectedAt;
+        }
+        return createdAt;
     }
 
 }

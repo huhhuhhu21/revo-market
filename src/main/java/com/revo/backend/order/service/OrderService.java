@@ -10,7 +10,9 @@ import com.revo.backend.order.dto.OrderCardResponse;
 import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.CodStatus;
+import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
 import org.springframework.stereotype.Service;
@@ -48,6 +50,7 @@ public class OrderService {
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
     private final OrderTimeoutConfig timeoutConfig;
+    private final PaymentTransactionRepository txRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -56,12 +59,14 @@ public class OrderService {
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
-            OrderTimeoutConfig timeoutConfig
+            OrderTimeoutConfig timeoutConfig,
+            PaymentTransactionRepository txRepository
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.timeoutConfig = timeoutConfig;
+        this.txRepository = txRepository;
     }
 
 
@@ -120,29 +125,24 @@ public class OrderService {
                 );
             }
 
+            boolean canPay = isBuyer
+                    && order.getPaymentMethod() == PaymentMethod.ONLINE
+                    && order.getStatus() == OrderStatus.PENDING_PAYMENT
+                    && order.getPaymentExpiresAt() != null
+                    && now.isBefore(order.getPaymentExpiresAt());
+
             boolean canCancel = false;
-
-            // Đơn chưa bàn giao: cả hai bên được hủy
-            // nếu vẫn trong hạn chờ bàn giao.
-            if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
-
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                canCancel = order.getPaymentExpiresAt() != null
+                        && !now.isAfter(order.getPaymentExpiresAt());
+            } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
                 canCancel = !now.isAfter(
-                        order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
+                        order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
                 );
-
-            } else if (
-                    order.getStatus() == OrderStatus.IN_TRANSIT
-            ) {
-
-                // Khi đang vận chuyển, chỉ buyer
-                // được gửi yêu cầu hủy.
-                canCancel = isBuyer
-                        && !condition.cancelRequested();
+            } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
+                canCancel = isBuyer && !condition.cancelRequested();
             }
 
-            // Chỉ buyer được xác nhận hoàn thành
-            // sau khi giao thành công, không có
-            // yêu cầu trả hàng hay ngoại lệ đang chặn.
             boolean canConfirmCompletion =
                     isBuyer
                             && order.getStatus() == OrderStatus.DELIVERED
@@ -150,19 +150,18 @@ public class OrderService {
                             && order.getCodStatus() == CodStatus.HELD
                             && !condition.activeReturn();
 
-
             result.add(
                     new OrderCardResponse(
                             order.getId(),
                             buildListingRef(order, isBuyer),
                             roleInOrder,
                             order.getTransactionPrice(),
+                            order.getPaymentMethod(),
                             order.getStatus(),
                             order.getCodStatus(),
-                            order.getCreatedAt()
-                                    .atOffset(ZoneOffset.UTC),
-                            order.getUpdatedAt()
-                                    .atOffset(ZoneOffset.UTC),
+                            order.getCreatedAt().atOffset(ZoneOffset.UTC),
+                            order.getUpdatedAt().atOffset(ZoneOffset.UTC),
+                            canPay,
                             canCancel,
                             canConfirmCompletion
                     )
@@ -201,6 +200,7 @@ public class OrderService {
             case "ALL" -> List.of(OrderStatus.values());
 
             case "PROCESSING" -> List.of(
+                    OrderStatus.PENDING_PAYMENT,
                     OrderStatus.PENDING_PICKUP,
                     OrderStatus.IN_TRANSIT,
                     OrderStatus.DELIVERED
@@ -308,10 +308,10 @@ public class OrderService {
             // Buyer của đơn được xem bài đang giao dịch
             // liên quan đến chính mình.
             boolean transactionAccessible =
-                    listing.getStatus()
-                            == ListingStatus.IN_TRANSACTION
+                    listing.getStatus() == ListingStatus.IN_TRANSACTION
                             && (
-                            order.getStatus() == OrderStatus.PENDING_PICKUP
+                            order.getStatus() == OrderStatus.PENDING_PAYMENT
+                                    || order.getStatus() == OrderStatus.PENDING_PICKUP
                                     || order.getStatus() == OrderStatus.IN_TRANSIT
                                     || order.getStatus() == OrderStatus.DELIVERED
                     );
@@ -396,19 +396,23 @@ public class OrderService {
                         && cancellationRequested
                         && !returnShippingCompleted;
 
-        // 7. Quyền hủy đơn: thống nhất với C08.
+        // 7. Quyền hủy đơn
+        boolean canPay = isBuyer
+                && order.getPaymentMethod() == PaymentMethod.ONLINE
+                && order.getStatus() == OrderStatus.PENDING_PAYMENT
+                && order.getPaymentExpiresAt() != null
+                && now.isBefore(order.getPaymentExpiresAt());
+
         boolean canCancel = false;
-
-        if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
-
+        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+            canCancel = order.getPaymentExpiresAt() != null
+                    && !now.isAfter(order.getPaymentExpiresAt());
+        } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
             canCancel = !now.isAfter(
-                    order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
+                    order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
             );
-
         } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
-
-            canCancel = isBuyer
-                    && !conditions.cancelRequested();
+            canCancel = isBuyer && !conditions.cancelRequested();
         }
 
         // 8. Quyền xác nhận hoàn thành.
@@ -466,29 +470,28 @@ public class OrderService {
         }
 
         // 11. Trả chi tiết đơn hàng.
+        OffsetDateTime pickupDeadline = order.getStatus() == OrderStatus.PENDING_PAYMENT
+                ? null
+                : utc(order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()));
+
         return new OrderDetailResponse(
                 order.getId(),
                 order.getPurchaseRequest().getId(),
-
                 buildListingRef(order, isBuyer),
-
                 new PurchaseRequestResponse.Party(
                         order.getBuyer().getId(),
                         order.getBuyer().getFullName()
                 ),
-
                 new PurchaseRequestResponse.Party(
                         order.getSeller().getId(),
                         order.getSeller().getFullName()
                 ),
-
                 order.getTransactionPrice(),
+                order.getPaymentMethod(),
                 order.getShippingFee(),
                 order.getCodAmount(),
-
                 order.getStatus(),
                 order.getCodStatus(),
-
                 new PurchaseRequestResponse.DeliveryContact(
                         order.getRecipientName(),
                         order.getRecipientPhone(),
@@ -496,31 +499,26 @@ public class OrderService {
                         order.getDeliveryProvince(),
                         order.getDeliveryWard()
                 ),
-
-                utc(order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())),
+                pickupDeadline,
+                utc(order.getPaymentExpiresAt()),
                 utc(order.getPickedUpAt()),
                 utc(order.getDeliveredAt()),
                 utc(order.getCompletedAt()),
-
                 utc(order.getCanceledAt()),
                 order.getCancelReason(),
                 canceledBy,
-
                 utc(order.getCodCollectedAt()),
                 utc(order.getCodSettledAt()),
                 utc(order.getCodRefundedAt()),
-
                 new OrderDetailResponse.Cancellation(
                         returnShippingPending,
                         cancellationRequestedAt
                 ),
-
                 timeline,
                 returnRequestId,
-
                 utc(order.getCreatedAt()),
                 utc(order.getUpdatedAt()),
-
+                canPay,
                 canCancel,
                 canConfirmCompletion,
                 canRequestReturn
@@ -682,70 +680,50 @@ public class OrderService {
                 : order.getSeller();
 
         // 5. Nhánh A: Chưa bàn giao hàng.
-        if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
+// 5. Nhánh A: Chưa bàn giao hàng (gồm PENDING_PAYMENT và PENDING_PICKUP).
+        if (order.getStatus() == OrderStatus.PENDING_PAYMENT
+                || order.getStatus() == OrderStatus.PENDING_PICKUP) {
 
-            if (now.isAfter(order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()))
-                    || order.getPickedUpAt() != null
-                    || order.getCodStatus()
-                    != CodStatus.NOT_COLLECTED) {
-                throw new BusinessException(
-                        ErrorCode.ORDER_NOT_CANCELLABLE
-                );
+            boolean wasPendingPayment = order.getStatus() == OrderStatus.PENDING_PAYMENT;
+
+            boolean expired = wasPendingPayment
+                    ? (order.getPaymentExpiresAt() == null || now.isAfter(order.getPaymentExpiresAt()))
+                    : now.isAfter(order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()));
+
+            boolean invalidPaymentState = wasPendingPayment
+                    ? order.getCodStatus() != CodStatus.NOT_COLLECTED
+                    : !order.isValidPreDeliveryPaymentState();
+
+            if (expired || order.getPickedUpAt() != null || invalidPaymentState) {
+                throw new BusinessException(ErrorCode.ORDER_NOT_CANCELLABLE);
             }
 
-
-            // Khóa Listing sau khi đã khóa Order.
             ProductListing listing = listingRepository
-                    .findByIdForUpdate(
-                            order.getListing().getId()
-                    )
-                    .orElseThrow(() -> new BusinessException(
-                            ErrorCode.ORDER_NOT_CANCELLABLE
-                    ));
+                    .findByIdForUpdate(order.getListing().getId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_CANCELLABLE));
 
-
-            // Trạng thái bài phải nhất quán với đơn đang hoạt động.
-            if (listing.getStatus()
-                    != ListingStatus.IN_TRANSACTION) {
-                throw new BusinessException(
-                        ErrorCode.ORDER_NOT_CANCELLABLE
-                );
+            if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
+                throw new BusinessException(ErrorCode.ORDER_NOT_CANCELLABLE);
             }
 
-            // Đơn không còn chiếm sản phẩm.
             order.cancelBeforePickup(actor, reason, now);
             listing.releaseAfterCancellation();
 
             orderRepository.saveAndFlush(order);
             listingRepository.saveAndFlush(listing);
+            if (wasPendingPayment) {
+                txRepository.expirePendingByOrderId(orderId);
+            }
 
-            appendCancelEvent(
-                    orderId,
-                    "ORDER_CANCELED",
-                    actorType,
-                    currentUserId,
-                    reason,
-                    now
-            );
+            appendCancelEvent(orderId, "ORDER_CANCELED", actorType, currentUserId, reason, now);
 
-            User recipient = isBuyer
-                    ? order.getSeller()
-                    : order.getBuyer();
-
+            User recipient = isBuyer ? order.getSeller() : order.getBuyer();
             notificationRepository.save(
-                    Notification.orderCancellation(
-                            recipient,
-                            orderId,
-                            false
-                    )
+                    Notification.orderCancellation(recipient, orderId, false)
             );
 
             entityManager.refresh(order);
-
-            return new CancelResult(
-                    getOrderDetail(currentUserId, rawOrderId),
-                    null
-            );
+            return new CancelResult(getOrderDetail(currentUserId, rawOrderId), null);
         }
 
         // 6. Nhánh B: Hàng đang vận chuyển.
@@ -758,8 +736,7 @@ public class OrderService {
             }
 
             if (order.getPickedUpAt() == null
-                    || order.getCodStatus()
-                    != CodStatus.NOT_COLLECTED) {
+                    || !order.isValidPreDeliveryPaymentState()) {
                 throw new BusinessException(
                         ErrorCode.ORDER_NOT_CANCELLABLE
                 );

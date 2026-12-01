@@ -24,6 +24,7 @@ import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
+import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
@@ -50,6 +51,7 @@ public class AdminRestrictionService {
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
+    private final PaymentTransactionRepository txRepository;
 
     public AdminRestrictionService(
             UserRepository userRepository,
@@ -57,7 +59,8 @@ public class AdminRestrictionService {
             PurchaseRequestRepository requestRepository,
             OrderRepository orderRepository,
             ListingRepository listingRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            PaymentTransactionRepository txRepository
     ) {
         this.userRepository = userRepository;
         this.restrictionRepository = restrictionRepository;
@@ -65,6 +68,7 @@ public class AdminRestrictionService {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
+        this.txRepository = txRepository;
     }
 
     @Transactional
@@ -261,64 +265,59 @@ public class AdminRestrictionService {
                 continue;
             }
 
-            if (order.getStatus()
-                    == OrderStatus.PENDING_PICKUP) {
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT
+                    || order.getStatus() == OrderStatus.PENDING_PICKUP) {
+
+                boolean wasPendingPayment =
+                        order.getStatus() == OrderStatus.PENDING_PAYMENT;
+
+                boolean invalidPaymentState = wasPendingPayment
+                        ? order.getCodStatus() != CodStatus.NOT_COLLECTED
+                        : !order.isValidPreDeliveryPaymentState();
 
                 // Chưa tiếp nhận hàng: hủy ngay.
-                if (order.getPickedUpAt() != null
-                        || order.getCodStatus()
-                        != CodStatus.NOT_COLLECTED) {
+                if (order.getPickedUpAt() != null || invalidPaymentState) {
                     throw new IllegalStateException(
-                            "Invalid pending pickup order: "
-                                    + orderId
+                            "Invalid order before pickup: " + orderId
                     );
                 }
 
                 ProductListing listing = listingRepository
-                        .findByIdForUpdate(
-                                order.getListing().getId()
-                        )
-                        .orElseThrow(() ->
-                                new IllegalStateException(
-                                        "Listing not found for order: "
-                                                + orderId
-                                )
-                        );
+                        .findByIdForUpdate(order.getListing().getId())
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Listing not found for order: " + orderId
+                        ));
 
-                if (listing.getStatus()
-                        != ListingStatus.IN_TRANSACTION) {
+                if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
                     throw new IllegalStateException(
-                            "Listing not in transaction: "
-                                    + orderId
+                            "Listing not in transaction: " + orderId
                     );
                 }
 
-                order.cancelBeforePickup(
-                        null,
-                        SYSTEM_REASON,
-                        now
-                );
-
+                // Đơn ONLINE đã HELD sẽ tự chuyển sang REFUNDED trong cancelBeforePickup.
+                order.cancelBeforePickup(null, SYSTEM_REASON, now);
                 listing.releaseAfterCancellation();
 
                 orderRepository.saveAndFlush(order);
                 listingRepository.saveAndFlush(listing);
 
-                int updated =
-                        orderRepository.appendShippingEvent(
-                                orderId,
-                                "ORDER_CANCELED",
-                                isoAt,
-                                "SYSTEM",
-                                null,
-                                SYSTEM_REASON,
-                                now
-                        );
+                if (wasPendingPayment) {
+                    txRepository.expirePendingByOrderId(orderId);
+                }
+
+                int updated = orderRepository.appendShippingEvent(
+                        orderId,
+                        "ORDER_CANCELED",
+                        isoAt,
+                        "SYSTEM",
+                        null,
+                        SYSTEM_REASON,
+                        now
+                );
 
                 if (updated != 1) {
                     throw new IllegalStateException(
-                            "Cannot record cancellation: "
-                                    + orderId
+                            "Cannot record cancellation: " + orderId
                     );
                 }
 
@@ -338,57 +337,46 @@ public class AdminRestrictionService {
                         )
                 );
 
-            } else if (order.getStatus()
-                    == OrderStatus.IN_TRANSIT) {
+            } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
 
-                // Đang vận chuyển: bắt buộc chờ
-                // D06 xác nhận hàng về người bán.
+                // Đang vận chuyển: bắt buộc chờ D06 xác nhận hàng về người bán.
                 if (order.getPickedUpAt() == null
                         || order.getDeliveredAt() != null
-                        || order.getCodStatus()
-                        != CodStatus.NOT_COLLECTED) {
+                        || !order.isValidPreDeliveryPaymentState()) {
                     throw new IllegalStateException(
-                            "Invalid in-transit order: "
-                                    + orderId
+                            "Invalid in-transit order: " + orderId
                     );
                 }
 
-                // Giữ nguyên yêu cầu hủy do người mua
-                // nếu C10 đã ghi nhận trước.
-                boolean alreadyRequested =
-                        !orderRepository
-                                .findCancellationRequests(
-                                        orderId
-                                )
-                                .isEmpty();
+                // Giữ nguyên yêu cầu hủy do người mua nếu C10 đã ghi nhận trước.
+                boolean alreadyRequested = !orderRepository
+                        .findCancellationRequests(orderId)
+                        .isEmpty();
 
                 if (!alreadyRequested) {
-                    int first =
-                            orderRepository.appendShippingEvent(
-                                    orderId,
-                                    "CANCEL_REQUESTED",
-                                    isoAt,
-                                    "SYSTEM",
-                                    null,
-                                    SYSTEM_REASON,
-                                    now
-                            );
+                    int first = orderRepository.appendShippingEvent(
+                            orderId,
+                            "CANCEL_REQUESTED",
+                            isoAt,
+                            "SYSTEM",
+                            null,
+                            SYSTEM_REASON,
+                            now
+                    );
 
-                    int second =
-                            orderRepository.appendShippingEvent(
-                                    orderId,
-                                    "RETURN_SHIPPING_STARTED",
-                                    isoAt,
-                                    "SYSTEM",
-                                    null,
-                                    SYSTEM_REASON,
-                                    now
-                            );
+                    int second = orderRepository.appendShippingEvent(
+                            orderId,
+                            "RETURN_SHIPPING_STARTED",
+                            isoAt,
+                            "SYSTEM",
+                            null,
+                            SYSTEM_REASON,
+                            now
+                    );
 
                     if (first != 1 || second != 1) {
                         throw new IllegalStateException(
-                                "Cannot start return shipping: "
-                                        + orderId
+                                "Cannot start return shipping: " + orderId
                         );
                     }
 
@@ -407,12 +395,9 @@ public class AdminRestrictionService {
                     );
                 }
 
-                // Order vẫn IN_TRANSIT.
-                // COD vẫn NOT_COLLECTED.
+                // Order vẫn IN_TRANSIT. COD giữ nguyên trạng thái hiện tại
+                // (NOT_COLLECTED với COD, HELD với ONLINE) cho đến khi hoàn hàng xong.
             }
-
-            // DELIVERED / COMPLETED / CANCELED / RETURNED
-            // không bị thay đổi bởi E07.
         }
 
         // 9. Ghi thông báo cùng transaction.

@@ -44,7 +44,8 @@ public interface ListingRepository
           AND status IN (
               'PENDING_PICKUP',
               'IN_TRANSIT',
-              'DELIVERED'
+              'DELIVERED',
+              'PENDING_PAYMENT'
           )
         """, nativeQuery = true)
     long countActiveOrders(
@@ -60,7 +61,8 @@ public interface ListingRepository
               'PENDING_PICKUP',
               'IN_TRANSIT',
               'DELIVERED',
-              'COMPLETED'
+              'COMPLETED',
+              'PENDING_PAYMENT'
           )
         """, nativeQuery = true)
     long countViewableOrdersForBuyer(
@@ -98,7 +100,8 @@ public interface ListingRepository
       AND o.status IN (
           'PENDING_PICKUP',
           'IN_TRANSIT',
-          'DELIVERED'
+          'DELIVERED',
+          'PENDING_PAYMENT'
       )
     GROUP BY o.listing_id
     """, nativeQuery = true)

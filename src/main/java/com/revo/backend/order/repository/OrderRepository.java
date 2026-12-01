@@ -551,9 +551,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     SELECT o.id
     FROM orders o
     WHERE o.status = 'PENDING_PICKUP'
-      AND o.cod_status = 'NOT_COLLECTED'
       AND o.picked_up_at IS NULL
-      AND o.created_at < :cutoff
+      AND (
+          (o.payment_method = 'COD' AND o.cod_status = 'NOT_COLLECTED' AND o.created_at < :cutoff)
+          OR (o.payment_method = 'ONLINE' AND o.cod_status = 'HELD' AND o.cod_collected_at < :cutoff)
+      )
     ORDER BY o.created_at ASC, o.id ASC
     LIMIT 100
     """, nativeQuery = true)
@@ -690,7 +692,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     SELECT id
     FROM orders
     WHERE (buyer_id = :userId OR seller_id = :userId)
-      AND status IN ('PENDING_PICKUP', 'IN_TRANSIT')
+      AND status IN ('PENDING_PAYMENT','PENDING_PICKUP', 'IN_TRANSIT')
     ORDER BY id ASC
     """, nativeQuery = true)
     List<Long> findOrdersAffectedByRestriction(
@@ -735,4 +737,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("now") LocalDateTime now
     );
 
+    @Query(value = """
+    SELECT o.id
+    FROM orders o
+    WHERE o.status = 'PENDING_PAYMENT'
+    AND o.payment_expires_at IS NOT NULL
+    AND o.payment_expires_at < :now
+    ORDER BY o.payment_expires_at ASC, o.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findExpiredPaymentOrderIds(@Param("now") LocalDateTime now);
 }

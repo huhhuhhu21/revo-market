@@ -1,10 +1,12 @@
 package com.revo.backend.purchase.dto;
 
+import com.revo.backend.order.entity.PaymentMethod;
 import jakarta.validation.constraints.*;
 
 public record CreatePurchaseRequestRequest(
         @NotNull @Positive Long listingId,
         @NotNull @Positive Long offeredPrice,
+        PaymentMethod paymentMethod,
         @Size(max = 2000) String note,
         @NotBlank @Size(max = 120) String recipientName,
         @NotBlank @Size(max = 20) String recipientPhone,

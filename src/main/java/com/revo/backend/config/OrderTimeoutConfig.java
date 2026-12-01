@@ -11,6 +11,7 @@ public class OrderTimeoutConfig {
     private final long returnHandoverMinutes;
     private final long autoCompleteMinutes;
     private final long codSettleMinutes;
+    private final long paymentMinutes;
 
     public OrderTimeoutConfig(
             @Value("${app.timeout.purchase-request-minutes:2880}") long purchaseRequestMinutes,
@@ -18,7 +19,8 @@ public class OrderTimeoutConfig {
             @Value("${app.timeout.return-window-minutes:2880}") long returnWindowMinutes,
             @Value("${app.timeout.return-handover-minutes:2880}") long returnHandoverMinutes,
             @Value("${app.timeout.auto-complete-minutes:2880}") long autoCompleteMinutes,
-            @Value("${app.timeout.cod-settle-minutes:4320}") long codSettleMinutes
+            @Value("${app.timeout.cod-settle-minutes:4320}") long codSettleMinutes,
+            @Value("${app.timeout.payment-minutes:15}") long paymentMinutes
     ) {
         this.purchaseRequestMinutes = purchaseRequestMinutes;
         this.pickupDeadlineMinutes = pickupDeadlineMinutes;
@@ -26,6 +28,7 @@ public class OrderTimeoutConfig {
         this.returnHandoverMinutes = returnHandoverMinutes;
         this.autoCompleteMinutes = autoCompleteMinutes;
         this.codSettleMinutes = codSettleMinutes;
+        this.paymentMinutes = paymentMinutes;
     }
 
     public long getPurchaseRequestMinutes() { return purchaseRequestMinutes; }
@@ -34,4 +37,8 @@ public class OrderTimeoutConfig {
     public long getReturnHandoverMinutes() { return returnHandoverMinutes; }
     public long getAutoCompleteMinutes() { return autoCompleteMinutes; }
     public long getCodSettleMinutes() { return codSettleMinutes; }
+
+    public long getPaymentMinutes() {
+        return paymentMinutes;
+    }
 }
