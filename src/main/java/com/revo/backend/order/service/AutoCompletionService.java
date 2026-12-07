@@ -177,43 +177,43 @@ public class AutoCompletionService {
         listingRepository.saveAndFlush(listing);
 
         // 8. Ghi lịch sử hoàn thành bởi SYSTEM.
+        String duration = OrderTimeoutConfig.formatDuration(
+                timeoutConfig.getAutoCompleteMinutes()
+        );
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
-
         int updated = orderRepository.appendShippingEvent(
                 orderId,
                 "ORDER_COMPLETED",
                 isoAt,
                 "SYSTEM",
                 null,
-                "Hệ thống tự hoàn thành sau 48 giờ "
-                        + "kể từ khi giao hàng.",
+                "Hệ thống tự hoàn thành sau " + duration
+                        + " kể từ khi giao hàng.",
                 now
         );
-
         if (updated != 1) {
             throw new IllegalStateException(
                     "Cannot append ORDER_COMPLETED: "
                             + orderId
             );
         }
-
-        // 9. Thông báo cho người mua và người bán.
         notificationRepository.saveAll(
                 List.of(
                         Notification.orderAutoCompleted(
                                 order.getBuyer(),
                                 orderId,
-                                true
+                                true,
+                                duration
                         ),
                         Notification.orderAutoCompleted(
                                 order.getSeller(),
                                 orderId,
-                                false
+                                false,
+                                duration
                         )
                 )
         );
-
         // 10. Hoàn thành transaction.
         return true;
     }

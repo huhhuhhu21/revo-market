@@ -287,13 +287,8 @@ public class OrderService {
         boolean detailAccessible;
 
         if (!isBuyer) {
-
-            // Chủ bài được xem bài của mình,
-            // trừ khi bài đã xóa hoặc bị ADMIN ẩn.
-            detailAccessible =
-                    !listing.isDeleted()
-                            && !listing.isAdminHidden();
-
+            // Chủ bài được xem bài của mình,trừ khi bài đã xóa
+            detailAccessible = !listing.isDeleted();
         } else {
 
             User seller = order.getSeller();

@@ -498,22 +498,15 @@ public class PurchaseRequestService {
 
         // 6. Xác định quyền mở bài đăng hiện tại.
         PurchaseRequestResponse.ListingRef listingRef;
-
         if (isSeller) {
-            // Chủ bài có thể xem bài tự ẩn,
-            // nhưng không hiển thị bài đã xóa
-            // hoặc đang bị ADMIN ẩn vi phạm.
-            boolean detailAccessible =
-                    !listing.isDeleted()
-                            && !listing.isAdminHidden();
-
+            //chủ bài đăng có thể xem bài đã bị admin ân
+            boolean detailAccessible = !listing.isDeleted();
             listingRef = new PurchaseRequestResponse.ListingRef(
                     listing.getId(),
                     detailAccessible ? listing.getTitle() : null,
                     detailAccessible
             );
-
-        } else {
+        }  else {
             // Tái sử dụng cách kiểm tra quyền xem bài
             // đã triển khai cho người mua ở C02.
             listingRef = listingRefForBuyer(

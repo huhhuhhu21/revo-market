@@ -665,17 +665,22 @@ public class ReturnRequestService {
         }
 
         // 13. Thông báo cho người mua và người bán.
+        String handoverDuration = OrderTimeoutConfig.formatDuration(
+                timeoutConfig.getReturnHandoverMinutes()
+        );
         notificationRepository.saveAll(
                 List.of(
                         Notification.returnApproved(
                                 order.getBuyer(),
                                 returnId,
-                                true
+                                true,
+                                handoverDuration
                         ),
                         Notification.returnApproved(
                                 order.getSeller(),
                                 returnId,
-                                false
+                                false,
+                                handoverDuration
                         )
                 )
         );

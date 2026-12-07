@@ -41,4 +41,14 @@ public class OrderTimeoutConfig {
     public long getPaymentMinutes() {
         return paymentMinutes;
     }
+
+    public static String formatDuration(long minutes) {
+        if (minutes >= 60 && minutes % 60 == 0) {
+            return (minutes / 60) + " giờ";
+        }
+        if (minutes > 60) {
+            return (minutes / 60) + " giờ " + (minutes % 60) + " phút";
+        }
+        return minutes + " phút";
+    }
 }

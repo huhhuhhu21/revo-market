@@ -25,9 +25,6 @@ import java.util.List;
 @Service
 public class PickupExpirationService {
 
-    private static final String CANCEL_REASON =
-            "Quá 48 giờ kể từ lúc tạo đơn nhưng "
-                    + "chưa được ADMIN tiếp nhận hàng.";
 
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
@@ -49,7 +46,6 @@ public class PickupExpirationService {
     @Transactional
     public boolean cancelIfExpired(Long orderId) {
 
-
         // 1. Khóa Order trước.
         Order order = orderRepository
                 .findByIdForUpdate(orderId)
@@ -69,12 +65,10 @@ public class PickupExpirationService {
                                 + orderId
                 ));
 
-
         // 3. Lấy thời gian sau khi đã khóa.
         LocalDateTime now =
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
-
 
         // 4. Nếu đơn đã được xử lý bởi API khác,
         // hoặc chưa quá hạn, bỏ qua.
@@ -105,11 +99,17 @@ public class PickupExpirationService {
             );
         }
 
+        String duration = OrderTimeoutConfig.formatDuration(
+                timeoutConfig.getPickupDeadlineMinutes()
+        );
+        String cancelReason =
+                "Quá " + duration + " nhưng chưa được ADMIN tiếp nhận hàng.";
+
         // 7. Hủy đơn bởi SYSTEM.
         // canceledBy = null.
         order.cancelBeforePickup(
                 null,
-                CANCEL_REASON,
+                cancelReason,
                 now
         );
 
@@ -130,7 +130,7 @@ public class PickupExpirationService {
                 isoAt,
                 "SYSTEM",
                 null,
-                CANCEL_REASON,
+                cancelReason,
                 now
         );
 

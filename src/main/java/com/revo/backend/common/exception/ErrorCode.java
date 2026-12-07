@@ -385,7 +385,7 @@ public enum ErrorCode {
 
     PICKUP_DEADLINE_EXPIRED(
             HttpStatus.CONFLICT,
-            "Thời điểm tiếp nhận vượt quá hạn 48 giờ."
+            "Thời điểm tiếp nhận đã quá hạn."
     ),
 
 
@@ -426,7 +426,7 @@ public enum ErrorCode {
 
     RETURN_REQUEST_WINDOW_EXPIRED(
             HttpStatus.UNPROCESSABLE_CONTENT,
-            "Đã quá thời hạn 48 giờ yêu cầu trả hàng."
+            "Đã quá thời hạn gửi yêu cầu trả hàng."
     ),
 
     INVALID_RETURN_EVIDENCE(

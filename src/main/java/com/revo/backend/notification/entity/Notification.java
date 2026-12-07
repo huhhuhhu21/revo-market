@@ -126,7 +126,8 @@ public class Notification {
     public static Notification returnApproved(
             User recipient,
             Long returnId,
-            boolean isBuyer
+            boolean isBuyer,
+            String durationText
     ) {
         Notification notification = new Notification();
 
@@ -267,7 +268,8 @@ public class Notification {
     public static Notification orderAutoCompleted(
             User recipient,
             Long orderId,
-            boolean isBuyer
+            boolean isBuyer,
+            String durationText
     ) {
         Notification notification = new Notification();
 
