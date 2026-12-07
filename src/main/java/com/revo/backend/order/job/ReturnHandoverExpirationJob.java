@@ -36,7 +36,7 @@ public class ReturnHandoverExpirationJob {
 
     @Scheduled(
             initialDelay = 15_000,
-            fixedDelay = 60_000
+            fixedDelayString = "${app.jobs.fixed-delay-ms:60000}"
     )
     public void run() {
 

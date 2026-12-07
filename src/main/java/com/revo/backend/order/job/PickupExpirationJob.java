@@ -43,7 +43,7 @@ public class PickupExpirationJob {
     // Sau mỗi lượt hoàn thành, nghỉ 60 giây.
     @Scheduled(
             initialDelay = 10_000,
-            fixedDelay = 60_000
+            fixedDelayString = "${app.jobs.fixed-delay-ms:60000}"
     )
     public void run() {
 

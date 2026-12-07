@@ -149,7 +149,7 @@ public class ReturnRequest {
         this.status = ReturnStatus.AWAITING_HANDOVER;
         this.processedBy = admin;
         this.processedAt = now;
-        this.returnDeadline = now.plusHours(48);
+        this.returnDeadline = now.plusMinutes(handoverMinutes);
         this.adminReason = note;
     }
 

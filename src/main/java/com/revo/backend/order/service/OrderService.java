@@ -470,7 +470,8 @@ public class OrderService {
         }
 
         // 11. Trả chi tiết đơn hàng.
-        OffsetDateTime pickupDeadline = order.getStatus() == OrderStatus.PENDING_PAYMENT
+        OffsetDateTime pickupDeadline = (order.getStatus() == OrderStatus.PENDING_PAYMENT
+                || (order.getPaymentMethod() == PaymentMethod.ONLINE && order.getCodCollectedAt() == null))
                 ? null
                 : utc(order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()));
 

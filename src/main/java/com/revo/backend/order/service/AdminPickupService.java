@@ -138,21 +138,6 @@ public class AdminPickupService {
             );
         }
 
-        // 8. Kiểm tra thời điểm tiếp nhận.
-        if (actualAt.isBefore(order.getCreatedAt())) {
-            throw new BusinessException(
-                    ErrorCode.PICKUP_TIME_INVALID
-            );
-        }
-
-        if (actualAt.isAfter(
-                order.getCreatedAt().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
-        )) {
-            throw new BusinessException(
-                    ErrorCode.PICKUP_DEADLINE_EXPIRED
-            );
-        }
-
         // 9. Chuẩn hóa ghi chú.
         String note = request.note();
 
