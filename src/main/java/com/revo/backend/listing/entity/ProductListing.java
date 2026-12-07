@@ -250,4 +250,17 @@ public class ProductListing {
 
     }
 
+    public void markSoldOutsideApp() {
+        if (deleted
+                || adminHidden
+                || status != ListingStatus.AVAILABLE
+                || hiddenReasonType != null) {
+            throw new IllegalStateException(
+                    "Listing cannot be marked as sold outside app"
+            );
+        }
+        this.status = ListingStatus.SOLD;
+        this.hiddenReasonType = null;
+    }
+
 }

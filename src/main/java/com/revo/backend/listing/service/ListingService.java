@@ -5,12 +5,16 @@ import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.*;
 import com.revo.backend.listing.entity.*;
 import com.revo.backend.listing.repository.*;
-
+import com.revo.backend.notification.entity.Notification;
+import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -57,13 +61,18 @@ public class ListingService {
     private final MediaService mediaService;
     private final EntityManager entityManager;
 
+    private final PurchaseRequestRepository purchaseRequestRepository;
+    private final NotificationRepository notificationRepository;
+
     public ListingService(
             ListingRepository listingRepository,
             ListingImageRepository imageRepository,
             UserRepository userRepository,
             CategoryRepository categoryRepository,
             MediaService mediaService,
-            EntityManager entityManager
+            EntityManager entityManager,
+            PurchaseRequestRepository purchaseRequestRepository,
+            NotificationRepository notificationRepository
     ) {
         this.listingRepository = listingRepository;
         this.imageRepository = imageRepository;
@@ -71,6 +80,8 @@ public class ListingService {
         this.categoryRepository = categoryRepository;
         this.mediaService = mediaService;
         this.entityManager = entityManager;
+        this.purchaseRequestRepository = purchaseRequestRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     @Transactional(readOnly = true)
@@ -1721,7 +1732,113 @@ public class ListingService {
         return getDetail(rawListingId, sellerId);
     }
 
+    @Transactional
+    public ListingDetailResponse markSold(
+            Long sellerId,
+            String rawListingId
+    ) {
+        Long listingId = parseListingId(rawListingId);
 
+        User seller = userRepository
+                .findByIdForUpdate(sellerId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.UNAUTHORIZED
+                ));
+        if (seller.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (seller.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
+            );
+        }
+
+        ProductListing listing = listingRepository
+                .findByIdForUpdate(listingId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.LISTING_NOT_FOUND
+                ));
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(
+                    ErrorCode.NOT_LISTING_OWNER
+            );
+        }
+        if (listing.isDeleted()) {
+            throw new BusinessException(
+                    ErrorCode.LISTING_NOT_FOUND
+            );
+        }
+        if (listing.isAdminHidden()) {
+            throw new BusinessException(
+                    ErrorCode.LISTING_ADMIN_HIDDEN
+            );
+        }
+
+        // Idempotent retry: nếu đã SOLD và không bị khóa bởi đơn/trả hàng đang xử lý
+        if (listing.getStatus() == ListingStatus.SOLD) {
+            if (listingRepository.countActiveOrders(listingId) > 0
+                    || listingRepository.countUnfinishedReturns(listingId) > 0) {
+                throw new BusinessException(
+                        ErrorCode.ACTIVE_ORDER_EXISTS
+                );
+            }
+            return getDetail(rawListingId, sellerId);
+        }
+
+        if (listingRepository.countActiveOrders(listingId) > 0
+                || listingRepository.countUnfinishedReturns(listingId) > 0
+                || listing.getStatus() == ListingStatus.IN_TRANSACTION) {
+            throw new BusinessException(
+                    ErrorCode.ACTIVE_ORDER_EXISTS
+            );
+        }
+
+        if (listing.getStatus() != ListingStatus.AVAILABLE
+                || listing.getHiddenReasonType() != null) {
+            throw new BusinessException(
+                    ErrorCode.LISTING_NOT_MARKABLE_SOLD
+            );
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
+
+        // Chốt các yêu cầu đã quá hạn về EXPIRED trước để không gửi thông báo nhầm
+        purchaseRequestRepository.expirePendingForListing(listingId, now);
+
+        List<Object[]> pendingRequests =
+                purchaseRequestRepository.findPendingForModeration(listingId);
+        int endedCount =
+                purchaseRequestRepository.endPendingForModeration(listingId);
+        if (endedCount != pendingRequests.size()) {
+            throw new IllegalStateException(
+                    "Pending purchase request count mismatch for listing: " + listingId
+            );
+        }
+
+        listing.markSoldOutsideApp();
+        listingRepository.saveAndFlush(listing);
+
+        if (!pendingRequests.isEmpty()) {
+            List<Notification> notifications = new ArrayList<>();
+            for (Object[] row : pendingRequests) {
+                Long requestId = ((Number) row[0]).longValue();
+                Long buyerId = ((Number) row[1]).longValue();
+                User buyer = userRepository.getReferenceById(buyerId);
+                notifications.add(
+                        Notification.purchaseRequestUpdated(
+                                buyer,
+                                requestId,
+                                "Yêu cầu mua đã kết thúc vì người bán đã đánh dấu sản phẩm đã bán."
+                        )
+                );
+            }
+            notificationRepository.saveAll(notifications);
+        }
+
+        entityManager.refresh(listing);
+        return getDetail(rawListingId, sellerId);
+    }
 
 
 }

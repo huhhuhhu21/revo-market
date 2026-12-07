@@ -1,5 +1,7 @@
 package com.revo.backend.listing.controller;
 
+import com.revo.backend.common.exception.BusinessException;
+import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.*;
 import com.revo.backend.listing.service.ListingService;
 
@@ -146,4 +148,18 @@ public class ListingController {
         );
     }
 
+    @PostMapping("/{listingId}/mark-sold")
+    public ListingDetailResponse markSold(
+            @PathVariable String listingId,
+            @RequestBody(required = false) JsonNode body,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        if (body != null && (!body.isObject() || body.size() != 0)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_REQUEST_BODY
+            );
+        }
+        Long sellerId = Long.parseLong(jwt.getSubject());
+        return listingService.markSold(sellerId, listingId);
+    }
 }

@@ -615,7 +615,17 @@ public enum ErrorCode {
             "Đơn hàng không ở trạng thái chờ thanh toán."),
 
     PAYMENT_EXPIRED(HttpStatus.CONFLICT,
-            "Đơn hàng đã hết thời hạn thanh toán.");
+            "Đơn hàng đã hết thời hạn thanh toán."),
+
+    ACTIVE_ORDER_EXISTS(
+            HttpStatus.CONFLICT,
+   "Bài đăng đang có đơn hàng xử lý, không thể đánh dấu đã bán."
+    ),
+
+    LISTING_NOT_MARKABLE_SOLD(
+            HttpStatus.CONFLICT,
+   "Trạng thái bài đăng không cho phép đánh dấu đã bán."
+    );
 
 
     private final HttpStatus httpStatus;
