@@ -79,4 +79,5 @@ public interface AccountRestrictionRepository
             Pageable pageable
     );
 
+    Optional<AccountRestriction> findByReportId(Long reportId);
 }

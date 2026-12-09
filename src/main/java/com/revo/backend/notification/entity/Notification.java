@@ -445,4 +445,36 @@ public class Notification {
         n.refId = listingId;
         return n;
     }
+
+    public static Notification reportReceived(
+            User admin,
+            Long reportId,
+            boolean isOrderComplaint
+    ) {
+        Notification n = new Notification();
+        n.user = admin;
+        n.type = "REPORT_RECEIVED";
+        n.content = isOrderComplaint
+                ? "Có khiếu nại đơn hàng mới cần xử lý."
+                : "Có báo cáo vi phạm người dùng mới cần xử lý.";
+        n.refType = "REPORT";
+        n.refId = reportId;
+        return n;
+    }
+
+    public static Notification reportResolved(
+            User reporter,
+            Long reportId,
+            boolean isOrderComplaint
+    ) {
+        Notification n = new Notification();
+        n.user = reporter;
+        n.type = "REPORT_RESOLVED";
+        n.content = isOrderComplaint
+                ? "Khiếu nại đơn hàng của bạn đã được ADMIN giải quyết."
+                : "Báo cáo vi phạm của bạn đã được ADMIN giải quyết.";
+        n.refType = "REPORT";
+        n.refId = reportId;
+        return n;
+    }
 }

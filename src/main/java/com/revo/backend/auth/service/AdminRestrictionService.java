@@ -38,6 +38,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class AdminRestrictionService {
@@ -69,6 +70,230 @@ public class AdminRestrictionService {
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.txRepository = txRepository;
+    }
+
+    public record ReportRestrictionResult(
+            String effect,
+            Long restrictionId
+    ) {}
+
+    /**
+     * Được gọi từ E05 (trong cùng transaction giải quyết report) khi ADMIN chọn RESTRICT_USER.
+     * Nếu user đã bị hạn chế sẵn: không tạo restriction mới, không kích hoạt lại FR-040.
+     */
+    public ReportRestrictionResult applyRestrictionFromReport(
+            User admin,
+            Long targetUserId,
+            Long reportId,
+            String reason,
+            LocalDateTime now
+    ) {
+        if (admin.getId().equals(targetUserId)) {
+            throw new BusinessException(ErrorCode.CANNOT_RESTRICT_SELF);
+        }
+
+        // Khóa bản ghi tài khoản mục tiêu để đồng bộ với E07/E08
+        User target = userRepository
+                .findByIdForUpdate(targetUserId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        if (target.getRole() != User.Role.USER
+                || target.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(ErrorCode.INVALID_RESTRICTION_TARGET);
+        }
+
+        // Nếu tài khoản đã có hạn chế hiệu lực, giữ nguyên bản ghi cũ và không nhân đôi tác động
+        Optional<AccountRestriction> existingActive =
+                restrictionRepository.findByUser_IdAndReleasedAtIsNull(targetUserId);
+        if (target.getStatus() == User.Status.RESTRICTED || existingActive.isPresent()) {
+            Long existingId = existingActive.map(AccountRestriction::getId).orElse(null);
+            return new ReportRestrictionResult("ALREADY_ACTIVE", existingId);
+        }
+
+        AccountRestriction created = executeRestrictionLocked(
+                admin,
+                target,
+                reportId,
+                reason,
+                now
+        );
+        return new ReportRestrictionResult("CREATED", created.getId());
+    }
+
+    /**
+     * Lõi thực thi hạn chế tài khoản + FR-040 (dùng chung cho cả E05 và E07).
+     * Yêu cầu caller đã khóa bản ghi target (findByIdForUpdate) trong transaction hiện hành.
+     */
+    private AccountRestriction executeRestrictionLocked(
+            User admin,
+            User target,
+            Long reportId,
+            String reason,
+            LocalDateTime now
+    ) {
+        Long targetId = target.getId();
+        String isoAt = now.atOffset(ZoneOffset.UTC).toString();
+
+        target.restrict();
+        userRepository.saveAndFlush(target);
+
+        AccountRestriction restriction = restrictionRepository.saveAndFlush(
+                reportId == null
+                        ? AccountRestriction.direct(target, admin, reason, now)
+                        : AccountRestriction.fromReport(target, reportId, admin, reason, now)
+        );
+
+        List<Notification> notifications = new ArrayList<>();
+        notifications.add(
+                Notification.accountRestricted(target, restriction.getId())
+        );
+
+        // 1. Chấm dứt toàn bộ yêu cầu mua PENDING liên quan (cả vai trò buyer lẫn seller)
+        List<Object[]> pendingRows =
+                requestRepository.findPendingAffectedByRestriction(targetId);
+        for (Object[] row : pendingRows) {
+            Long requestId = ((Number) row[0]).longValue();
+            Long listingId = ((Number) row[1]).longValue();
+
+            ProductListing listing = listingRepository
+                    .findByIdForUpdate(listingId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Listing not found: " + listingId
+                    ));
+            PurchaseRequest purchaseRequest = requestRepository
+                    .findByIdForUpdate(requestId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Request not found: " + requestId
+                    ));
+
+            if (!listing.getId().equals(purchaseRequest.getListing().getId())) {
+                throw new IllegalStateException("Purchase request/listing mismatch");
+            }
+            if (purchaseRequest.getStatus() != PurchaseRequestStatus.PENDING) {
+                continue;
+            }
+            boolean related = targetId.equals(purchaseRequest.getBuyer().getId())
+                    || targetId.equals(listing.getSeller().getId());
+            if (!related) {
+                continue;
+            }
+
+            purchaseRequest.withdraw();
+            requestRepository.saveAndFlush(purchaseRequest);
+
+            notifications.add(
+                    Notification.requestEndedByRestriction(purchaseRequest.getBuyer(), requestId)
+            );
+            notifications.add(
+                    Notification.requestEndedByRestriction(listing.getSeller(), requestId)
+            );
+        }
+
+        // 2. Xử lý các đơn đang mở liên quan theo FR-040
+        List<Long> orderIds = orderRepository.findOrdersAffectedByRestriction(targetId);
+        for (Long orderId : orderIds) {
+            Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+            if (order == null) {
+                continue;
+            }
+            boolean related = targetId.equals(order.getBuyer().getId())
+                    || targetId.equals(order.getSeller().getId());
+            if (!related) {
+                continue;
+            }
+
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT
+                    || order.getStatus() == OrderStatus.PENDING_PICKUP) {
+                boolean wasPendingPayment = order.getStatus() == OrderStatus.PENDING_PAYMENT;
+                boolean invalidPaymentState = wasPendingPayment
+                        ? order.getCodStatus() != CodStatus.NOT_COLLECTED
+                        : !order.isValidPreDeliveryPaymentState();
+                if (order.getPickedUpAt() != null || invalidPaymentState) {
+                    throw new IllegalStateException("Invalid order before pickup: " + orderId);
+                }
+
+                ProductListing listing = listingRepository
+                        .findByIdForUpdate(order.getListing().getId())
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Listing not found for order: " + orderId
+                        ));
+                if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
+                    throw new IllegalStateException("Listing not in transaction: " + orderId);
+                }
+
+                order.cancelBeforePickup(null, SYSTEM_REASON, now);
+                listing.releaseAfterCancellation();
+                orderRepository.saveAndFlush(order);
+                listingRepository.saveAndFlush(listing);
+
+                if (wasPendingPayment) {
+                    txRepository.expirePendingByOrderId(orderId);
+                }
+
+                int updated = orderRepository.appendShippingEvent(
+                        orderId,
+                        "ORDER_CANCELED",
+                        isoAt,
+                        "SYSTEM",
+                        null,
+                        SYSTEM_REASON,
+                        now
+                );
+                if (updated != 1) {
+                    throw new IllegalStateException("Cannot record cancellation: " + orderId);
+                }
+
+                notifications.add(
+                        Notification.orderCancellation(order.getBuyer(), orderId, false)
+                );
+                notifications.add(
+                        Notification.orderCancellation(order.getSeller(), orderId, false)
+                );
+            } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
+                if (order.getPickedUpAt() == null
+                        || order.getDeliveredAt() != null
+                        || !order.isValidPreDeliveryPaymentState()) {
+                    throw new IllegalStateException("Invalid in-transit order: " + orderId);
+                }
+
+                boolean alreadyRequested = !orderRepository
+                        .findCancellationRequests(orderId)
+                        .isEmpty();
+                if (!alreadyRequested) {
+                    int first = orderRepository.appendShippingEvent(
+                            orderId,
+                            "CANCEL_REQUESTED",
+                            isoAt,
+                            "SYSTEM",
+                            null,
+                            SYSTEM_REASON,
+                            now
+                    );
+                    int second = orderRepository.appendShippingEvent(
+                            orderId,
+                            "RETURN_SHIPPING_STARTED",
+                            isoAt,
+                            "SYSTEM",
+                            null,
+                            SYSTEM_REASON,
+                            now
+                    );
+                    if (first != 1 || second != 1) {
+                        throw new IllegalStateException("Cannot start return shipping: " + orderId);
+                    }
+
+                    notifications.add(
+                            Notification.restrictionReturnShipping(order.getBuyer(), orderId)
+                    );
+                    notifications.add(
+                            Notification.restrictionReturnShipping(order.getSeller(), orderId)
+                    );
+                }
+            }
+        }
+
+        notificationRepository.saveAll(notifications);
+        return restriction;
     }
 
     @Transactional
@@ -140,268 +365,9 @@ public class AdminRestrictionService {
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
 
-        // 5. Chuyển USER thành RESTRICTED.
-        target.restrict();
-        userRepository.saveAndFlush(target);
-
-        // 6. Tạo lịch sử hạn chế.
         AccountRestriction restriction =
-                restrictionRepository.saveAndFlush(
-                        AccountRestriction.direct(
-                                target, admin, reason, now
-                        )
-                );
+                executeRestrictionLocked(admin, target, null, reason, now);
 
-        List<Notification> notifications = new ArrayList<>();
-
-        notifications.add(
-                Notification.accountRestricted(
-                        target, restriction.getId()
-                )
-        );
-
-        // 7. Kết thúc các yêu cầu mua PENDING.
-        List<Object[]> pendingRows =
-                requestRepository
-                        .findPendingAffectedByRestriction(targetId);
-
-        for (Object[] row : pendingRows) {
-            Long requestId =
-                    ((Number) row[0]).longValue();
-
-            Long listingId =
-                    ((Number) row[1]).longValue();
-
-            // Khóa Listing -> PurchaseRequest,
-            // cùng thứ tự với C05/C06/JOB05.
-            ProductListing listing = listingRepository
-                    .findByIdForUpdate(listingId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Listing not found: " + listingId
-                    ));
-
-            PurchaseRequest purchaseRequest =
-                    requestRepository.findByIdForUpdate(requestId)
-                            .orElseThrow(() ->
-                                    new IllegalStateException(
-                                            "Request not found: " + requestId
-                                    )
-                            );
-
-            if (!listing.getId().equals(
-                    purchaseRequest.getListing().getId()
-            )) {
-                throw new IllegalStateException(
-                        "Purchase request/listing mismatch"
-                );
-            }
-
-            if (purchaseRequest.getStatus()
-                    != PurchaseRequestStatus.PENDING) {
-                continue;
-            }
-
-            boolean related =
-                    targetId.equals(
-                            purchaseRequest.getBuyer().getId()
-                    )
-                            || targetId.equals(
-                            listing.getSeller().getId()
-                    );
-
-            if (!related) {
-                continue;
-            }
-
-            // PENDING -> ENDED.
-            // Không điền respondedAt.
-            purchaseRequest.withdraw();
-
-            requestRepository.saveAndFlush(
-                    purchaseRequest
-            );
-
-            // Thông báo cho người mua và người bán.
-            notifications.add(
-                    Notification.requestEndedByRestriction(
-                            purchaseRequest.getBuyer(),
-                            requestId
-                    )
-            );
-
-            notifications.add(
-                    Notification.requestEndedByRestriction(
-                            listing.getSeller(),
-                            requestId
-                    )
-            );
-        }
-
-        // 8. Tìm đơn cần xử lý sau khi
-        // kết thúc yêu cầu mua đang chờ.
-        List<Long> orderIds =
-                orderRepository.findOrdersAffectedByRestriction(
-                        targetId
-                );
-
-        for (Long orderId : orderIds) {
-
-            // Đơn hàng: khóa Order trước Listing.
-            Order order = orderRepository
-                    .findByIdForUpdate(orderId)
-                    .orElse(null);
-
-            if (order == null) {
-                continue;
-            }
-
-            boolean related =
-                    targetId.equals(order.getBuyer().getId())
-                            || targetId.equals(
-                            order.getSeller().getId()
-                    );
-
-            if (!related) {
-                continue;
-            }
-
-            if (order.getStatus() == OrderStatus.PENDING_PAYMENT
-                    || order.getStatus() == OrderStatus.PENDING_PICKUP) {
-
-                boolean wasPendingPayment =
-                        order.getStatus() == OrderStatus.PENDING_PAYMENT;
-
-                boolean invalidPaymentState = wasPendingPayment
-                        ? order.getCodStatus() != CodStatus.NOT_COLLECTED
-                        : !order.isValidPreDeliveryPaymentState();
-
-                // Chưa tiếp nhận hàng: hủy ngay.
-                if (order.getPickedUpAt() != null || invalidPaymentState) {
-                    throw new IllegalStateException(
-                            "Invalid order before pickup: " + orderId
-                    );
-                }
-
-                ProductListing listing = listingRepository
-                        .findByIdForUpdate(order.getListing().getId())
-                        .orElseThrow(() -> new IllegalStateException(
-                                "Listing not found for order: " + orderId
-                        ));
-
-                if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
-                    throw new IllegalStateException(
-                            "Listing not in transaction: " + orderId
-                    );
-                }
-
-                // Đơn ONLINE đã HELD sẽ tự chuyển sang REFUNDED trong cancelBeforePickup.
-                order.cancelBeforePickup(null, SYSTEM_REASON, now);
-                listing.releaseAfterCancellation();
-
-                orderRepository.saveAndFlush(order);
-                listingRepository.saveAndFlush(listing);
-
-                if (wasPendingPayment) {
-                    txRepository.expirePendingByOrderId(orderId);
-                }
-
-                int updated = orderRepository.appendShippingEvent(
-                        orderId,
-                        "ORDER_CANCELED",
-                        isoAt,
-                        "SYSTEM",
-                        null,
-                        SYSTEM_REASON,
-                        now
-                );
-
-                if (updated != 1) {
-                    throw new IllegalStateException(
-                            "Cannot record cancellation: " + orderId
-                    );
-                }
-
-                notifications.add(
-                        Notification.orderCancellation(
-                                order.getBuyer(),
-                                orderId,
-                                false
-                        )
-                );
-
-                notifications.add(
-                        Notification.orderCancellation(
-                                order.getSeller(),
-                                orderId,
-                                false
-                        )
-                );
-
-            } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
-
-                // Đang vận chuyển: bắt buộc chờ D06 xác nhận hàng về người bán.
-                if (order.getPickedUpAt() == null
-                        || order.getDeliveredAt() != null
-                        || !order.isValidPreDeliveryPaymentState()) {
-                    throw new IllegalStateException(
-                            "Invalid in-transit order: " + orderId
-                    );
-                }
-
-                // Giữ nguyên yêu cầu hủy do người mua nếu C10 đã ghi nhận trước.
-                boolean alreadyRequested = !orderRepository
-                        .findCancellationRequests(orderId)
-                        .isEmpty();
-
-                if (!alreadyRequested) {
-                    int first = orderRepository.appendShippingEvent(
-                            orderId,
-                            "CANCEL_REQUESTED",
-                            isoAt,
-                            "SYSTEM",
-                            null,
-                            SYSTEM_REASON,
-                            now
-                    );
-
-                    int second = orderRepository.appendShippingEvent(
-                            orderId,
-                            "RETURN_SHIPPING_STARTED",
-                            isoAt,
-                            "SYSTEM",
-                            null,
-                            SYSTEM_REASON,
-                            now
-                    );
-
-                    if (first != 1 || second != 1) {
-                        throw new IllegalStateException(
-                                "Cannot start return shipping: " + orderId
-                        );
-                    }
-
-                    notifications.add(
-                            Notification.restrictionReturnShipping(
-                                    order.getBuyer(),
-                                    orderId
-                            )
-                    );
-
-                    notifications.add(
-                            Notification.restrictionReturnShipping(
-                                    order.getSeller(),
-                                    orderId
-                            )
-                    );
-                }
-
-                // Order vẫn IN_TRANSIT. COD giữ nguyên trạng thái hiện tại
-                // (NOT_COLLECTED với COD, HELD với ONLINE) cho đến khi hoàn hàng xong.
-            }
-        }
-
-        // 9. Ghi thông báo cùng transaction.
-        notificationRepository.saveAll(notifications);
 
         // 10. Trả RestrictionDTO.
         return new RestrictionResponse(

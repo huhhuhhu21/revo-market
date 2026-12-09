@@ -659,6 +659,70 @@ public enum ErrorCode {
     UNSUPPORTED_STATISTICS_FILTER(
             HttpStatus.BAD_REQUEST,
             "Thống kê chỉ hỗ trợ dữ liệu toàn thời gian và không nhận tham số lọc."
+    ),
+    REPORT_TYPE_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "Loại phản ánh chỉ chấp nhận USER_REPORT hoặc ORDER_COMPLAINT."
+    ),
+    INVALID_REPORT_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã phản ánh không hợp lệ."
+    ),
+    REPORT_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy báo cáo hoặc khiếu nại."
+    ),
+    REPORTED_USER_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy người dùng bị báo cáo."
+    ),
+    CANNOT_REPORT_SELF(
+            HttpStatus.FORBIDDEN,
+            "Bạn không thể tự báo cáo chính mình."
+    ),
+    REPORT_ALREADY_PENDING(
+            HttpStatus.CONFLICT,
+            "Bạn đã có phản ánh đang chờ xử lý cho đối tượng này."
+    ),
+    REPORT_EVIDENCE_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Báo cáo người dùng phải có nội dung mô tả hoặc ít nhất một ảnh chứng cứ."
+    ),
+    COMPLAINT_CONTENT_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Khiếu nại đơn hàng bắt buộc phải có nội dung mô tả."
+    ),
+    INVALID_REPORTED_USER(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Người bị phản ánh phải là bên còn lại của đơn hàng."
+    ),
+    EVIDENCE_LIMIT_EXCEEDED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Chỉ được đính kèm tối đa 5 ảnh chứng cứ."
+    ),
+    REPORT_ALREADY_RESOLVED(
+            HttpStatus.CONFLICT,
+            "Phản ánh này đã được giải quyết với kết quả khác."
+    ),
+    RESOLUTION_REASON_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Phải nhập lý do giải quyết phản ánh."
+    ),
+    INVALID_RESOLUTION_ACTION(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Kết quả giải quyết chỉ chấp nhận IGNORE hoặc RESTRICT_USER."
+    ),
+    TARGET_USER_REQUIRED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Phải chỉ định người dùng bị hạn chế khi chọn RESTRICT_USER."
+    ),
+    TARGET_USER_MISMATCH(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Người dùng được chỉ định không khớp với đối tượng của phản ánh."
+    ),
+    TARGET_NOT_ORDER_PARTICIPANT(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Người bị hạn chế phải là bên còn lại của đơn hàng."
     );
 
 

@@ -104,42 +104,40 @@ public class MediaService {
     }
 
     public MediaUploadResponse upload(
-            Long userId,
-            MultipartFile file
+            Long userId, MultipartFile file
     ) {
         return upload(userId, file, "LISTING_IMAGE");
     }
 
     public MediaUploadResponse upload(
-            Long userId,
-            MultipartFile file,
-            String purpose
+            Long userId, MultipartFile file, String purpose
     ) {
 
-        if (!"LISTING_IMAGE".equals(purpose)
-                && !"RETURN_EVIDENCE".equals(purpose)) {
+        boolean isListingImage = "LISTING_IMAGE".equals(purpose);
+        boolean isReturnEvidence = "RETURN_EVIDENCE".equals(purpose);
+        boolean isReportEvidence = "REPORT_EVIDENCE".equals(purpose);
+        if (!isListingImage && !isReturnEvidence && !isReportEvidence) {
             throw new BusinessException(ErrorCode.INVALID_FILTER);
         }
 
-        // 1. Kiểm tra tài khoản.
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
-
         if (user.getRole() != User.Role.USER) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-
-        if (user.getStatus() != User.Status.ACTIVE) {
-            throw new BusinessException(
-                    ErrorCode.ACCOUNT_RESTRICTED
-            );
-        }
-
-        if (!user.isEmailVerified()) {
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+        // USER bị RESTRICTED vẫn được upload REPORT_EVIDENCE để khiếu nại đơn của mình,
+        // nhưng không được upload ảnh đăng bài hay ảnh trả hàng mới.
+        if (user.getStatus() != User.Status.ACTIVE && !isReportEvidence) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -177,10 +175,14 @@ public class MediaService {
 
         // 3. Sinh tên file ngẫu nhiên.
 
-        String stagingPrefix =
-                "RETURN_EVIDENCE".equals(purpose)
-                        ? "staging/returns/"
-                        : "staging/listings/";
+        String stagingPrefix;
+        if (isReturnEvidence) {
+            stagingPrefix = "staging/returns/";
+        } else if (isReportEvidence) {
+            stagingPrefix = "staging/reports/";
+        } else {
+            stagingPrefix = "staging/listings/";
+        }
 
         String objectKey = stagingPrefix
                 + UUID.randomUUID().toString().replace("-", "")
@@ -765,6 +767,119 @@ public class MediaService {
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
         }
+    }
+
+    public record ReportEvidenceTicket(
+            String sourceKey,
+            String destinationKey
+    ) {}
+
+    /**
+     * Xác thực uploadToken cho ảnh bằng chứng báo cáo/khiếu nại (purpose = REPORT_EVIDENCE).
+     */
+    public ReportEvidenceTicket validateReportEvidenceTicket(
+            String token,
+            Long userId
+    ) {
+        try {
+            if (token == null || token.isBlank()) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            String[] segments = token.split("\\.", -1);
+            if (segments.length != 2) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            Base64.Decoder decoder = Base64.getUrlDecoder();
+            byte[] payloadBytes = decoder.decode(segments[0]);
+            byte[] signature = decoder.decode(segments[1]);
+
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(ticketKey, "HmacSHA256"));
+            if (!MessageDigest.isEqual(mac.doFinal(payloadBytes), signature)) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            String[] parts = new String(payloadBytes, StandardCharsets.UTF_8)
+                    .split("\\|", -1);
+            if (parts.length != 5
+                    || !"v1".equals(parts[0])
+                    || !userId.toString().equals(parts[1])
+                    || !"REPORT_EVIDENCE".equals(parts[2])) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            long expiresAt = Long.parseLong(parts[4]);
+            if (Instant.now().getEpochSecond() >= expiresAt) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_EXPIRED);
+            }
+
+            String sourceKey = parts[3];
+            if (!sourceKey.matches("staging/reports/[a-f0-9]{32}\\.(jpg|png|webp)")) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            // Kiểm tra object tạm còn tồn tại trên R2 và đúng định dạng/dung lượng
+            HeadObjectResponse head = s3Client.headObject(
+                    HeadObjectRequest.builder()
+                            .bucket(r2Bucket)
+                            .key(sourceKey)
+                            .build()
+            );
+            Long bytes = head.contentLength();
+            String mime = head.contentType();
+            if (bytes == null || bytes <= 0 || bytes > MAX_BYTES
+                    || !("image/jpeg".equals(mime)
+                    || "image/png".equals(mime)
+                    || "image/webp".equals(mime))) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            String filename = sourceKey.substring("staging/reports/".length());
+            return new ReportEvidenceTicket(
+                    sourceKey,
+                    "reports/" + userId + "/" + filename
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (SdkException ex) {
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+        }
+    }
+
+    /**
+     * Đưa ảnh bằng chứng báo cáo từ staging sang thư mục chính thức trong transaction.
+     */
+    public void promoteReportEvidence(ReportEvidenceTicket ticket) {
+        promoteListingImage(
+                new ListingTicket(ticket.sourceKey(), ticket.destinationKey())
+        );
+    }
+
+    /**
+     * Tạo presigned URL ngắn hạn (15 phút) để người gửi hoặc ADMIN xem ảnh chứng cứ báo cáo.
+     */
+    public String presignReportEvidenceUrl(String storedKey) {
+        if (storedKey == null
+                || !storedKey.matches("reports/[0-9]+/[a-f0-9]{32}\\.(jpg|png|webp)")) {
+            return null;
+        }
+        GetObjectPresignRequest request = GetObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofMinutes(15))
+                .getObjectRequest(
+                        GetObjectRequest.builder()
+                                .bucket(r2Bucket)
+                                .key(storedKey)
+                                .build()
+                )
+                .build();
+        return s3Presigner.presignGetObject(request).url().toString();
     }
 
     private static final class ImageFormatInspector {

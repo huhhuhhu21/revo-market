@@ -91,5 +91,22 @@ public class AccountRestriction {
         this.releasedAt = now;
         this.releaseReason = reason;
     }
-
+    /**
+     * Tạo bản ghi hạn chế tài khoản phát sinh từ việc giải quyết báo cáo/khiếu nại (E05).
+     */
+    public static AccountRestriction fromReport(
+            User user,
+            Long reportId,
+            User admin,
+            String reason,
+            LocalDateTime now
+    ) {
+        AccountRestriction r = new AccountRestriction();
+        r.user = user;
+        r.reportId = reportId;
+        r.reason = reason;
+        r.restrictedBy = admin;
+        r.restrictedAt = now;
+        return r;
+    }
 }
