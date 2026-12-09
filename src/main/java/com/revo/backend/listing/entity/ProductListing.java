@@ -247,7 +247,16 @@ public class ProductListing {
         }
 
         this.adminHidden = true;
+    }
 
+    //  Gỡ cờ ẩn vi phạm của ADMIN.
+    public void unhideByAdmin() {
+        if (deleted) {
+            throw new IllegalStateException(
+                    "Deleted listing cannot be moderated"
+            );
+        }
+        this.adminHidden = false;
     }
 
     public void markSoldOutsideApp() {

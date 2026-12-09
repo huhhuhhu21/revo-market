@@ -21,7 +21,7 @@ public interface ListingRepository
         JpaSpecificationExecutor<ProductListing> {
 
     @Override
-    @EntityGraph(attributePaths = "category")
+    @EntityGraph(attributePaths = {"category", "seller"})
     Page<ProductListing> findAll(
             Specification<ProductListing> spec,
             Pageable pageable
@@ -139,5 +139,7 @@ public interface ListingRepository
     long countUnfinishedReturns(
             @Param("listingId") Long listingId
     );
+
+
 
 }

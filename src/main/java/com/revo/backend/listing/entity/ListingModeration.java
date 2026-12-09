@@ -48,6 +48,21 @@ public class ListingModeration {
         return moderation;
     }
 
+    public static ListingModeration unhide(
+            ProductListing listing,
+            User admin,
+            String reason,
+            LocalDateTime now
+    ) {
+        ListingModeration moderation = new ListingModeration();
+        moderation.listing = listing;
+        moderation.admin = admin;
+        moderation.action = "UNHIDE";
+        moderation.reason = reason;
+        moderation.createdAt = now;
+        return moderation;
+    }
+
     public Long getId() { return id; }
     public ProductListing getListing() { return listing; }
     public User getAdmin() { return admin; }

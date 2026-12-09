@@ -186,5 +186,44 @@ public final class ListingSpecifications {
         };
     }
 
+    /**
+     * Bộ lọc danh sách bài đăng dành cho ADMIN kiểm duyệt
+     * Không áp bộ lọc công khai để ADMIN có thể xem bài ẩn, đang giao dịch hoặc đã bán.
+     */
+    public static Specification<ProductListing> adminListings(
+            Long sellerId,
+            ListingStatus status,
+            Boolean adminHidden,
+            boolean includeDeleted
+    ) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
 
+            if (sellerId != null) {
+                predicates.add(cb.equal(
+                        root.get("seller").get("id"),
+                        sellerId
+                ));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(
+                        root.get("status"),
+                        status
+                ));
+            }
+            if (adminHidden != null) {
+                predicates.add(cb.equal(
+                        root.get("adminHidden"),
+                        adminHidden
+                ));
+            }
+            if (!includeDeleted) {
+                predicates.add(cb.isFalse(
+                        root.get("deleted")
+                ));
+            }
+
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+    }
 }

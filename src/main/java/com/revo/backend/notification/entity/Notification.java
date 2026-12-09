@@ -431,4 +431,18 @@ public class Notification {
         notification.refId = orderId;
         return notification;
     }
+
+    public static Notification listingAdminUnhidden(
+            User seller,
+            Long listingId
+    ) {
+        Notification n = new Notification();
+        n.user = seller;
+        n.type = "LISTING_ADMIN_UNHIDDEN";
+        n.content =
+                "Bài đăng của bạn đã được ADMIN gỡ ẩn vi phạm.";
+        n.refType = "LISTING";
+        n.refId = listingId;
+        return n;
+    }
 }
