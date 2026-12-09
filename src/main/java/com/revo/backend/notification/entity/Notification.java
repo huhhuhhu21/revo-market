@@ -497,6 +497,28 @@ public class Notification {
         this.readAt = now;
         return true;
     }
-
+    /**
+     * Thông báo cho người mua và ADMIN khi phát hiện giao dịch VNPay trừ tiền thành công
+     * nhưng đơn hàng đã hết hạn hủy hoặc đã được thanh toán trước đó.
+     */
+    public static Notification latePaymentRefundRequired(
+            User recipient,
+            Long orderId,
+            String txnRef,
+            boolean isAdmin
+    ) {
+        Notification notification = new Notification();
+        notification.user = recipient;
+        notification.type = "PAYMENT_REFUND_REQUIRED";
+        notification.content = isAdmin
+                ? "Phát hiện thanh toán VNPay muộn hoặc trùng (" + txnRef
+                + ") cho đơn #" + orderId + ". Vui lòng kiểm tra đối soát hoàn tiền."
+                : "Hệ thống ghi nhận giao dịch VNPay (" + txnRef
+                + ") đã trừ tiền sau khi đơn hàng không còn chờ thanh toán. "
+                + "Quản trị viên đã được thông báo để hỗ trợ đối soát hoàn tiền.";
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+        return notification;
+    }
 
 }

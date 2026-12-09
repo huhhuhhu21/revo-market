@@ -11,7 +11,13 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "payment_transactions")
 public class PaymentTransaction {
-    public enum Status { PENDING, SUCCESS, FAILED, EXPIRED }
+    public enum Status {
+        PENDING,
+        SUCCESS,
+        FAILED,
+        EXPIRED,
+        REFUND_REQUIRED
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -67,6 +73,7 @@ public class PaymentTransaction {
         return tx;
     }
 
+
     public void markSuccess(String gatewayTxnNo, String responseCode, LocalDateTime now) {
         this.status = Status.SUCCESS;
         this.gatewayTxnNo = gatewayTxnNo;
@@ -84,6 +91,17 @@ public class PaymentTransaction {
         if (this.status == Status.PENDING) {
             this.status = Status.EXPIRED;
         }
+    }
+
+    public void markRefundRequired(
+            String gatewayTxnNo,
+            String responseCode,
+            LocalDateTime now
+    ) {
+        this.status = Status.REFUND_REQUIRED;
+        this.gatewayTxnNo = gatewayTxnNo;
+        this.gatewayResponseCode = responseCode;
+        this.paidAt = now;
     }
 
     public Long getId() { return id; }

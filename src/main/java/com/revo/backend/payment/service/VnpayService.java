@@ -1,5 +1,7 @@
 package com.revo.backend.payment.service;
 
+import com.revo.backend.auth.entity.User;
+import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.notification.entity.Notification;
@@ -11,12 +13,6 @@ import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.dto.CreatePaymentResponse;
 import com.revo.backend.payment.entity.PaymentTransaction;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -27,10 +23,24 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class VnpayService {
+
+    private static final Logger log = LoggerFactory.getLogger(VnpayService.class);
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter VNP_TIME =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
@@ -38,6 +48,7 @@ public class VnpayService {
     private final OrderRepository orderRepository;
     private final PaymentTransactionRepository txRepository;
     private final NotificationRepository notificationRepository;
+    private final UserRepository userRepository;
     private final String tmnCode;
     private final String hashSecret;
     private final String payUrl;
@@ -47,6 +58,7 @@ public class VnpayService {
             OrderRepository orderRepository,
             PaymentTransactionRepository txRepository,
             NotificationRepository notificationRepository,
+            UserRepository userRepository,
             @Value("${app.vnpay.tmn-code}") String tmnCode,
             @Value("${app.vnpay.hash-secret}") String hashSecret,
             @Value("${app.vnpay.pay-url}") String payUrl,
@@ -55,6 +67,7 @@ public class VnpayService {
         this.orderRepository = orderRepository;
         this.txRepository = txRepository;
         this.notificationRepository = notificationRepository;
+        this.userRepository = userRepository;
         this.tmnCode = tmnCode;
         this.hashSecret = hashSecret;
         this.payUrl = payUrl;
@@ -65,8 +78,10 @@ public class VnpayService {
     public CreatePaymentResponse createPaymentUrl(
             Long currentUserId, Long orderId, String clientIp
     ) {
+        // Luôn khóa Order trước để đồng bộ thứ tự khóa với toàn bộ hệ thống
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+
         if (!order.getBuyer().getId().equals(currentUserId)) {
             throw new BusinessException(ErrorCode.ONLY_BUYER_CAN_PAY);
         }
@@ -88,6 +103,7 @@ public class VnpayService {
         );
         txRepository.saveAndFlush(tx);
 
+        // VNPay yêu cầu mốc thời gian theo múi giờ Việt Nam (GMT+7)
         ZonedDateTime createVn = nowUtc.atZone(ZoneOffset.UTC)
                 .withZoneSameInstant(VN_ZONE);
         ZonedDateTime expireVn = expiresAtUtc.atZone(ZoneOffset.UTC)
@@ -122,6 +138,7 @@ public class VnpayService {
 
     @Transactional
     public Map<String, String> handleVnpayCallback(Map<String, String> allParams) {
+        // 1. Xác thực chữ ký HMAC-SHA512 trước khi chạm vào database
         String receivedHash = allParams.get("vnp_SecureHash");
         if (receivedHash == null || receivedHash.isBlank()) {
             return Map.of("RspCode", "97", "Message", "Invalid Checksum");
@@ -137,7 +154,6 @@ public class VnpayService {
                 sorted.put(key, value);
             }
         }
-
         String expectedHash = hmacSha512(hashSecret, buildSignedQuery(sorted));
         if (!MessageDigest.isEqual(
                 expectedHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8),
@@ -147,11 +163,28 @@ public class VnpayService {
         }
 
         String txnRef = allParams.get("vnp_TxnRef");
-        PaymentTransaction tx = txRepository.findByTxnRefForUpdate(txnRef).orElse(null);
-        if (tx == null) {
+        if (txnRef == null || txnRef.isBlank()) {
             return Map.of("RspCode", "01", "Message", "Order not found");
         }
 
+        // 2. Lấy orderId không khóa, sau đó LUÔN khóa Order trước -> PaymentTransaction sau
+        //    (trùng chiều khóa với PaymentExpirationService, OrderService, AdminRestrictionService)
+        Long orderId = txRepository.findOrderIdByTxnRef(txnRef).orElse(null);
+        if (orderId == null) {
+            return Map.of("RspCode", "01", "Message", "Order not found");
+        }
+
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+        if (order == null) {
+            return Map.of("RspCode", "01", "Message", "Order not found");
+        }
+
+        PaymentTransaction tx = txRepository.findByTxnRefForUpdate(txnRef).orElse(null);
+        if (tx == null || !order.getId().equals(tx.getOrder().getId())) {
+            return Map.of("RspCode", "01", "Message", "Order not found");
+        }
+
+        // 3. Đối chiếu số tiền (VNPay nhân 100 theo quy ước đơn vị tiền tệ)
         long vnpAmount;
         try {
             vnpAmount = Long.parseLong(allParams.getOrDefault("vnp_Amount", "0"));
@@ -162,37 +195,81 @@ public class VnpayService {
             return Map.of("RspCode", "04", "Message", "Invalid amount");
         }
 
-        if (tx.getStatus() != PaymentTransaction.Status.PENDING) {
-            return Map.of("RspCode", "02", "Message", "Order already confirmed");
-        }
-
-        Order order = orderRepository.findByIdForUpdate(tx.getOrder().getId())
-                .orElse(null);
-        if (order == null) {
-            return Map.of("RspCode", "01", "Message", "Order not found");
-        }
-
         String responseCode = allParams.get("vnp_ResponseCode");
         String transactionStatus = allParams.get("vnp_TransactionStatus");
         String gatewayTxnNo = allParams.get("vnp_TransactionNo");
+        boolean success = "00".equals(responseCode) && "00".equals(transactionStatus);
+
+        // 4. Kiểm tra idempotency: giao dịch đã chốt kết quả cuối thì trả 02 ngay
+        PaymentTransaction.Status currentTxStatus = tx.getStatus();
+        if (currentTxStatus == PaymentTransaction.Status.SUCCESS
+                || currentTxStatus == PaymentTransaction.Status.FAILED
+                || currentTxStatus == PaymentTransaction.Status.REFUND_REQUIRED) {
+            return Map.of("RspCode", "02", "Message", "Order already confirmed");
+        }
+
+        // Nếu tx đã EXPIRED và VNPay báo thất bại -> khách không mất tiền, giữ nguyên EXPIRED
+        if (currentTxStatus == PaymentTransaction.Status.EXPIRED && !success) {
+            return Map.of("RspCode", "02", "Message", "Order already confirmed");
+        }
+
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
 
-        boolean success = "00".equals(responseCode) && "00".equals(transactionStatus);
+        // 5. Giao dịch PENDING nhưng VNPay báo thất bại / người dùng hủy trên cổng
         if (!success) {
             tx.markFailed(gatewayTxnNo, responseCode);
             txRepository.saveAndFlush(tx);
             return Map.of("RspCode", "00", "Message", "Confirm Success");
         }
 
+        // 6. Nhánh thanh toán thành công (00/00) NHƯNG đơn không còn chờ thanh toán
+        //    (đã bị hủy hết hạn, bị người dùng hủy, hoặc đã thanh toán bằng txnRef khác)
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            tx.markFailed(gatewayTxnNo, "ORDER_NOT_PENDING_PAYMENT");
+            log.warn(
+                    "Late/duplicate VNPay payment detected: orderId={}, orderStatus={}, txnRef={}, gatewayTxnNo={}",
+                    order.getId(), order.getStatus(), txnRef, gatewayTxnNo
+            );
+            tx.markRefundRequired(gatewayTxnNo, responseCode, now);
             txRepository.saveAndFlush(tx);
+
+            String detailReason = "Thanh toán VNPay thành công (" + txnRef
+                    + ", mã GD cổng: " + (gatewayTxnNo == null ? "N/A" : gatewayTxnNo)
+                    + ") nhưng đơn đã ở trạng thái " + order.getStatus()
+                    + ". Cần đối soát hoàn tiền.";
+
+            orderRepository.appendShippingEvent(
+                    order.getId(),
+                    "LATE_PAYMENT_RECEIVED",
+                    now.atOffset(ZoneOffset.UTC).toString(),
+                    "SYSTEM",
+                    null,
+                    detailReason,
+                    now
+            );
+
+            List<Notification> alerts = new ArrayList<>();
+            alerts.add(Notification.latePaymentRefundRequired(
+                    order.getBuyer(), order.getId(), txnRef, false
+            ));
+            for (User admin : userRepository.findAllByRoleAndStatus(
+                    User.Role.ADMIN, User.Status.ACTIVE
+            )) {
+                alerts.add(Notification.latePaymentRefundRequired(
+                        admin, order.getId(), txnRef, true
+                ));
+            }
+            notificationRepository.saveAll(alerts);
+
+            // Transaction commit bình thường; trả 02 để VNPay dừng retry và return URL biết đơn không mở lại
             return Map.of("RspCode", "02", "Message", "Order already confirmed");
         }
 
+        // 7. Nhánh thanh toán thành công chuẩn: chuyển đơn sang PENDING_PICKUP và giữ tiền (HELD)
         tx.markSuccess(gatewayTxnNo, responseCode, now);
         txRepository.saveAndFlush(tx);
+
+        // Các giao dịch PENDING cũ khác (nếu khách từng mở nhiều tab thanh toán) chuyển EXPIRED
         txRepository.expirePendingByOrderId(order.getId());
 
         order.markPaymentSucceeded(now);

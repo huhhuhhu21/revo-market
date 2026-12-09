@@ -65,7 +65,7 @@ CREATE TABLE `categories` (
   UNIQUE KEY `uq_categories_name` (`name`),
   CONSTRAINT `chk_categories_name` CHECK ((char_length(trim(`name`)) > 0)),
   CONSTRAINT `chk_categories_status` CHECK ((`status` in (_utf8mb4'ACTIVE',_utf8mb4'INACTIVE')))
-) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=12 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -88,7 +88,7 @@ CREATE TABLE `conversations` (
   CONSTRAINT `fk_conversations_user1` FOREIGN KEY (`user1_id`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_conversations_user2` FOREIGN KEY (`user2_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_conversations_sorted` CHECK ((`user1_id` < `user2_id`))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -133,7 +133,7 @@ CREATE TABLE `listing_moderations` (
   CONSTRAINT `fk_moderations_listing` FOREIGN KEY (`listing_id`) REFERENCES `product_listings` (`id`),
   CONSTRAINT `chk_moderations_action` CHECK ((`action` in (_utf8mb4'HIDE',_utf8mb4'UNHIDE'))),
   CONSTRAINT `chk_moderations_reason` CHECK ((char_length(trim(`reason`)) > 0))
-) ENGINE=InnoDB AUTO_INCREMENT=6 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -163,7 +163,7 @@ CREATE TABLE `messages` (
   CONSTRAINT `chk_messages_images` CHECK (((json_type(`image_urls`) = _utf8mb4'ARRAY') and (json_length(`image_urls`) <= 5))),
   CONSTRAINT `chk_messages_payload` CHECK ((((`text_content` is not null) and (char_length(trim(`text_content`)) > 0)) or (json_length(`image_urls`) > 0) or (`listing_id` is not null))),
   CONSTRAINT `chk_messages_seen_at` CHECK (((`seen_at` is null) or (`seen_at` >= `sent_at`)))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -187,7 +187,7 @@ CREATE TABLE `notifications` (
   KEY `idx_notifications_user_unread` (`user_id`,`read_at`,`created_at`),
   CONSTRAINT `fk_notifications_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_notifications_ref` CHECK ((((`ref_id` is null) and (`ref_type` is null)) or ((`ref_id` is not null) and (`ref_type` is not null))))
-) ENGINE=InnoDB AUTO_INCREMENT=146 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=150 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -298,7 +298,7 @@ CREATE TABLE `payment_transactions` (
   `order_id` bigint unsigned NOT NULL,
   `txn_ref` varchar(64) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `provider` varchar(24) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'VNPAY',
-  `amount` bigint NOT NULL,
+  `amount` bigint unsigned NOT NULL,
   `status` varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'PENDING',
   `gateway_txn_no` varchar(64) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `gateway_response_code` varchar(16) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
@@ -306,10 +306,15 @@ CREATE TABLE `payment_transactions` (
   `expires_at` datetime(3) NOT NULL,
   `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  `success_order_id` bigint unsigned GENERATED ALWAYS AS ((case when (`status` = _utf8mb4'SUCCESS') then `order_id` else NULL end)) VIRTUAL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_payment_transactions_txn_ref` (`txn_ref`),
+  UNIQUE KEY `uq_payment_transactions_success_order` (`success_order_id`),
   KEY `idx_payment_transactions_order_status` (`order_id`,`status`),
-  CONSTRAINT `fk_payment_transactions_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`)
+  CONSTRAINT `fk_payment_transactions_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`),
+  CONSTRAINT `chk_payment_tx_amount` CHECK ((`amount` > 0)),
+  CONSTRAINT `chk_payment_tx_paid_at` CHECK ((((`status` in (_utf8mb4'SUCCESS',_utf8mb4'REFUND_REQUIRED')) and (`paid_at` is not null)) or ((`status` not in (_utf8mb4'SUCCESS',_utf8mb4'REFUND_REQUIRED')) and (`paid_at` is null)))),
+  CONSTRAINT `chk_payment_tx_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'SUCCESS',_utf8mb4'FAILED',_utf8mb4'EXPIRED',_utf8mb4'REFUND_REQUIRED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -408,7 +413,7 @@ CREATE TABLE `refresh_tokens` (
   KEY `idx_refresh_expiry` (`expires_at`),
   CONSTRAINT `fk_refresh_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_refresh_expiry` CHECK ((`expires_at` > `created_at`))
-) ENGINE=InnoDB AUTO_INCREMENT=108 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=118 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -541,4 +546,4 @@ CREATE TABLE `users` (
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-12-07 16:39:12
+-- Dump completed on 2026-12-09 19:35:19
