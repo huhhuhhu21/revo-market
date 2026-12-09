@@ -46,6 +46,15 @@ public class Notification {
         return notification;
     }
 
+    public Long getId() { return id; }
+    public User getUser() { return user; }
+    public String getType() { return type; }
+    public String getContent() { return content; }
+    public Long getRefId() { return refId; }
+    public String getRefType() { return refType; }
+    public LocalDateTime getReadAt() { return readAt; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+
     public static Notification purchaseRequestUpdated(
             User buyer,
             Long requestId,
@@ -477,4 +486,17 @@ public class Notification {
         n.refId = reportId;
         return n;
     }
+
+    /**
+     * Đánh dấu thông báo đã đọc ở lần đầu tiên (idempotent: không ghi đè readAt cũ).
+     */
+    public boolean markAsRead(LocalDateTime now) {
+        if (this.readAt != null) {
+            return false;
+        }
+        this.readAt = now;
+        return true;
+    }
+
+
 }

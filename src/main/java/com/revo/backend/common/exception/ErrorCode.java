@@ -788,6 +788,15 @@ public enum ErrorCode {
     LISTING_NOT_SHAREABLE(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Bài đăng hiện không khả dụng để chia sẻ trong tin nhắn."
+    ),
+
+    INVALID_NOTIFICATION_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã thông báo không hợp lệ."
+    ),
+    NOTIFICATION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy thông báo."
     );
 
 
