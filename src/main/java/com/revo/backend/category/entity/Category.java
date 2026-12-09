@@ -59,4 +59,28 @@ public class Category {
     public LocalDateTime getUpdatedAt() {
         return updatedAt;
     }
+
+    /**
+     * Tạo danh mục mới, mặc định trạng thái ACTIVE theo quy tắc nghiệp vụ.
+     */
+    public static Category create(String normalizedName) {
+        Category category = new Category();
+        category.name = normalizedName;
+        category.status = CategoryStatus.ACTIVE;
+        return category;
+    }
+
+    /**
+     * Đổi tên danh mục (đầu vào đã được chuẩn hóa ở tầng Service).
+     */
+    public void rename(String normalizedName) {
+        this.name = normalizedName;
+    }
+
+    /**
+     * Đổi trạng thái sử dụng giữa ACTIVE và INACTIVE.
+     */
+    public void changeStatus(CategoryStatus newStatus) {
+        this.status = newStatus;
+    }
 }

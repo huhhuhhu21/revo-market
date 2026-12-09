@@ -630,6 +630,35 @@ public enum ErrorCode {
     LISTING_NOT_ADMIN_HIDDEN(
             HttpStatus.CONFLICT,
             "Bài đăng hiện không bị ADMIN ẩn."
+    ),
+
+    INVALID_CATEGORY_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã danh mục không hợp lệ."
+    ),
+    CATEGORY_INVALID_NAME(
+            HttpStatus.BAD_REQUEST,
+            "Tên danh mục phải từ 1 đến 120 ký tự và không được để trống."
+    ),
+    CATEGORY_INVALID_STATUS(
+            HttpStatus.BAD_REQUEST,
+            "Trạng thái danh mục chỉ chấp nhận ACTIVE hoặc INACTIVE."
+    ),
+    CATEGORY_PATCH_EMPTY(
+            HttpStatus.BAD_REQUEST,
+            "Vui lòng cung cấp ít nhất một trường cần cập nhật (name hoặc status)."
+    ),
+    CATEGORY_DUPLICATE_NAME(
+            HttpStatus.CONFLICT,
+            "Tên danh mục đã tồn tại."
+    ),
+    INVALID_CATEGORY_STATUS_FILTER(
+            HttpStatus.BAD_REQUEST,
+            "Bộ lọc trạng thái danh mục không hợp lệ."
+    ),
+    UNSUPPORTED_STATISTICS_FILTER(
+            HttpStatus.BAD_REQUEST,
+            "Thống kê chỉ hỗ trợ dữ liệu toàn thời gian và không nhận tham số lọc."
     );
 
 
