@@ -723,6 +723,71 @@ public enum ErrorCode {
     TARGET_NOT_ORDER_PARTICIPANT(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Người bị hạn chế phải là bên còn lại của đơn hàng."
+    ),
+
+    INVALID_CURSOR(
+            HttpStatus.BAD_REQUEST,
+            "Con trỏ phân trang không hợp lệ."
+    ),
+    INVALID_LIMIT(
+            HttpStatus.BAD_REQUEST,
+            "Tham số giới hạn số lượng không hợp lệ."
+    ),
+    INVALID_CONVERSATION_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã hội thoại không hợp lệ."
+    ),
+    INVALID_MESSAGE_ID(
+            HttpStatus.BAD_REQUEST,
+            "Mã tin nhắn không hợp lệ."
+    ),
+    INVALID_CLIENT_MESSAGE_ID(
+            HttpStatus.BAD_REQUEST,
+            "clientMessageId phải là chuỗi UUID hợp lệ."
+    ),
+    INVALID_TARGET(
+            HttpStatus.BAD_REQUEST,
+            "Phải cung cấp chính xác một trong hai trường recipientId hoặc conversationId."
+    ),
+    CHAT_FORBIDDEN(
+            HttpStatus.FORBIDDEN,
+            "Hiện không thể gửi tin nhắn trong hội thoại này."
+    ),
+    CONVERSATION_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy hội thoại."
+    ),
+    RECIPIENT_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy người nhận."
+    ),
+    MESSAGE_NOT_IN_CONVERSATION(
+            HttpStatus.NOT_FOUND,
+            "Tin nhắn không thuộc hội thoại này."
+    ),
+    CLIENT_MESSAGE_ID_REUSED(
+            HttpStatus.CONFLICT,
+            "clientMessageId đã được sử dụng cho một tin nhắn khác."
+    ),
+    SELF_CHAT_NOT_ALLOWED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Bạn không thể nhắn tin cho chính mình."
+    ),
+    MESSAGE_EMPTY(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Tin nhắn phải có nội dung văn bản, hình ảnh hoặc thẻ sản phẩm."
+    ),
+    MESSAGE_TOO_LONG(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Nội dung tin nhắn không được vượt quá 2000 ký tự."
+    ),
+    TOO_MANY_IMAGES(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Mỗi tin nhắn chỉ được đính kèm tối đa 5 ảnh."
+    ),
+    LISTING_NOT_SHAREABLE(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Bài đăng hiện không khả dụng để chia sẻ trong tin nhắn."
     );
 
 

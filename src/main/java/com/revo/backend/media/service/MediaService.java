@@ -116,7 +116,9 @@ public class MediaService {
         boolean isListingImage = "LISTING_IMAGE".equals(purpose);
         boolean isReturnEvidence = "RETURN_EVIDENCE".equals(purpose);
         boolean isReportEvidence = "REPORT_EVIDENCE".equals(purpose);
-        if (!isListingImage && !isReturnEvidence && !isReportEvidence) {
+        boolean isChatMessage = "CHAT_MESSAGE".equals(purpose);
+        if (!isListingImage && !isReturnEvidence
+                && !isReportEvidence && !isChatMessage) {
             throw new BusinessException(ErrorCode.INVALID_FILTER);
         }
 
@@ -180,6 +182,8 @@ public class MediaService {
             stagingPrefix = "staging/returns/";
         } else if (isReportEvidence) {
             stagingPrefix = "staging/reports/";
+        } else if (isChatMessage) {
+            stagingPrefix = "staging/chat/";
         } else {
             stagingPrefix = "staging/listings/";
         }
@@ -868,6 +872,122 @@ public class MediaService {
     public String presignReportEvidenceUrl(String storedKey) {
         if (storedKey == null
                 || !storedKey.matches("reports/[0-9]+/[a-f0-9]{32}\\.(jpg|png|webp)")) {
+            return null;
+        }
+        GetObjectPresignRequest request = GetObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofMinutes(15))
+                .getObjectRequest(
+                        GetObjectRequest.builder()
+                                .bucket(r2Bucket)
+                                .key(storedKey)
+                                .build()
+                )
+                .build();
+        return s3Presigner.presignGetObject(request).url().toString();
+    }
+
+    public record ChatImageTicket(
+            String sourceKey,
+            String destinationKey
+    ) {}
+
+    /**
+     * Xác thực uploadToken cho ảnh tin nhắn Chat (purpose = CHAT_MESSAGE).
+     * Khi kiểm tra idempotency retry (checkStorage = false), không kiểm tra hết hạn
+     * và không gọi R2 vì ảnh đã được promote từ lần gửi thành công trước đó.
+     */
+    public ChatImageTicket validateChatImageTicket(
+            String token,
+            Long userId,
+            boolean checkStorage
+    ) {
+        try {
+            if (token == null || token.isBlank()) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            String[] segments = token.split("\\.", -1);
+            if (segments.length != 2) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            Base64.Decoder decoder = Base64.getUrlDecoder();
+            byte[] payloadBytes = decoder.decode(segments[0]);
+            byte[] signature = decoder.decode(segments[1]);
+
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(ticketKey, "HmacSHA256"));
+            if (!MessageDigest.isEqual(mac.doFinal(payloadBytes), signature)) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            String[] parts = new String(payloadBytes, StandardCharsets.UTF_8)
+                    .split("\\|", -1);
+            if (parts.length != 5
+                    || !"v1".equals(parts[0])
+                    || !userId.toString().equals(parts[1])
+                    || !"CHAT_MESSAGE".equals(parts[2])) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            String sourceKey = parts[3];
+            if (!sourceKey.matches("staging/chat/[a-f0-9]{32}\\.(jpg|png|webp)")) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+
+            long expiresAt = Long.parseLong(parts[4]);
+            if (checkStorage) {
+                if (Instant.now().getEpochSecond() >= expiresAt) {
+                    throw new BusinessException(ErrorCode.UPLOAD_TOKEN_EXPIRED);
+                }
+                HeadObjectResponse head = s3Client.headObject(
+                        HeadObjectRequest.builder()
+                                .bucket(r2Bucket)
+                                .key(sourceKey)
+                                .build()
+                );
+                Long bytes = head.contentLength();
+                String mime = head.contentType();
+                if (bytes == null || bytes <= 0 || bytes > MAX_BYTES
+                        || !("image/jpeg".equals(mime)
+                        || "image/png".equals(mime)
+                        || "image/webp".equals(mime))) {
+                    throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+                }
+            }
+
+            String filename = sourceKey.substring("staging/chat/".length());
+            return new ChatImageTicket(
+                    sourceKey,
+                    "chat/" + userId + "/" + filename
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (SdkException ex) {
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (GeneralSecurityException | IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+        }
+    }
+
+    /**
+     * Đưa ảnh Chat từ staging sang thư mục chính thức trong transaction.
+     */
+    public void promoteChatImage(ChatImageTicket ticket) {
+        promoteListingImage(
+                new ListingTicket(ticket.sourceKey(), ticket.destinationKey())
+        );
+    }
+
+    /**
+     * Tạo presigned URL ngắn hạn (15 phút) cho ảnh riêng tư trong hội thoại.
+     */
+    public String presignChatImageUrl(String storedKey) {
+        if (storedKey == null
+                || !storedKey.matches("chat/[0-9]+/[a-f0-9]{32}\\.(jpg|png|webp)")) {
             return null;
         }
         GetObjectPresignRequest request = GetObjectPresignRequest.builder()
