@@ -1,9 +1,6 @@
 package com.revo.backend.payment.entity;
 
-import com.revo.backend.auth.entity.User;
-import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.order.entity.Order;
-import com.revo.backend.purchase.entity.PurchaseRequest;
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;

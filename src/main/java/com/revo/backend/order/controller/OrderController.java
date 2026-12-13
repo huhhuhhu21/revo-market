@@ -1,14 +1,13 @@
 package com.revo.backend.order.controller;
 
-import com.revo.backend.order.dto.OrderCardResponse;
+import com.revo.backend.order.dto.OrderDetailResponse;
+import com.revo.backend.order.dto.OrderPageResponse;
 import com.revo.backend.order.service.OrderService;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
-import com.revo.backend.order.dto.OrderDetailResponse;
-import java.util.List;
 
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
@@ -27,20 +26,24 @@ public class OrderController {
     }
 
     @GetMapping
-    public ResponseEntity<List<OrderCardResponse>> getOrders(
+    public ResponseEntity<OrderPageResponse> getOrders(
             @RequestParam(defaultValue = "ALL") String role,
             @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal Jwt jwt
     ) {
         Long currentUserId = Long.parseLong(
                 jwt.getSubject()
         );
 
-        List<OrderCardResponse> result =
+        OrderPageResponse result =
                 orderService.getOrders(
                         currentUserId,
                         role,
-                        status
+                        status,
+                        page,
+                        size
                 );
 
         return ResponseEntity.ok(result);

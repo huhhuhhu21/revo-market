@@ -145,7 +145,7 @@ public class Notification {
 
         notification.content = isBuyer
                 ? "Yêu cầu trả hàng đã được phê duyệt. "
-                + "Vui lòng bàn giao hàng trong 48 giờ."
+                + "Vui lòng bàn giao hàng trong " + durationText + "."
                 : "Yêu cầu trả hàng của đơn hàng "
                 + "đã được ADMIN phê duyệt.";
 
@@ -202,6 +202,28 @@ public class Notification {
         notification.content =
                 "Đơn hàng đã hoàn tất trả hàng. "
                         + "COD đã được hoàn cho bạn (mô phỏng).";
+
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+
+        return notification;
+    }
+
+    /**
+     * Thông báo hoàn tiền cho người mua khi đơn thanh toán trực tuyến (ONLINE) đã giữ tiền (HELD)
+     * bị hủy trước khi giao thành công.
+     */
+    public static Notification onlineOrderRefunded(
+            User buyer,
+            Long orderId
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = buyer;
+        notification.type = "COD_REFUNDED";
+        notification.content =
+                "Đơn hàng thanh toán trực tuyến đã được hủy. "
+                        + "Số tiền đã thanh toán đã được hoàn lại cho bạn (mô phỏng).";
 
         notification.refType = "ORDER";
         notification.refId = orderId;
@@ -287,7 +309,7 @@ public class Notification {
 
         notification.content = isBuyer
                 ? "Đơn hàng của bạn đã được hệ thống "
-                + "tự động hoàn thành sau 48 giờ "
+                + "tự động hoàn thành sau " + durationText + " "
                 + "kể từ khi giao thành công."
                 : "Đơn hàng đã được hệ thống "
                 + "tự động hoàn thành. "

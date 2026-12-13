@@ -4,6 +4,8 @@ package com.revo.backend.auth.service;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
@@ -13,6 +15,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class EmailOtpSender {
 
+    private static final Logger log = LoggerFactory.getLogger(EmailOtpSender.class);
+
     private final JavaMailSender mailSender;
     private final String from;
 
@@ -20,8 +24,11 @@ public class EmailOtpSender {
             JavaMailSender mailSender,
             @Value("${app.mail.from}") String from
     ) {
+        if (from == null || from.isBlank()) {
+            throw new IllegalArgumentException("app.mail.from must not be blank");
+        }
         this.mailSender = mailSender;
-        this.from = from;
+        this.from = from.trim();
     }
 
 
@@ -60,6 +67,8 @@ public class EmailOtpSender {
         try {
             mailSender.send(message);
         } catch (MailException ex) {
+            // Không ghi log nội dung/OTP; chỉ ghi nhận email đích và tiêu đề phục vụ chẩn đoán SMTP.
+            log.error("SMTP delivery failed for recipient={} subject={}", email, subject, ex);
             throw new BusinessException(
                     ErrorCode.OTP_DELIVERY_UNAVAILABLE
             );

@@ -14,12 +14,14 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -119,7 +121,10 @@ public class MediaService {
         boolean isChatMessage = "CHAT_MESSAGE".equals(purpose);
         if (!isListingImage && !isReturnEvidence
                 && !isReportEvidence && !isChatMessage) {
-            throw new BusinessException(ErrorCode.INVALID_FILTER);
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mục đích tải ảnh (purpose) không hợp lệ."
+            );
         }
 
         User user = userRepository.findById(userId)
@@ -209,6 +214,7 @@ public class MediaService {
             );
 
         } catch (SdkException ex) {
+            log.error("R2 putObject failed for staging key {}", objectKey, ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
@@ -225,10 +231,12 @@ public class MediaService {
                 purpose
         );
 
-        // 6. Trả DTO.
+        // 6. Ký URL xem trước ngắn hạn (15 phút) cho ảnh staging vừa upload (B06 previewUrl).
+        String previewUrl = presignStagingPreviewUrl(objectKey);
+
         return new MediaUploadResponse(
                 uploadToken,
-                null,
+                previewUrl,
                 mimeType,
                 content.length,
                 OffsetDateTime.ofInstant(
@@ -236,6 +244,24 @@ public class MediaService {
                         ZoneOffset.UTC
                 )
         );
+    }
+
+    private String presignStagingPreviewUrl(String stagingKey) {
+        try {
+            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                    .signatureDuration(Duration.ofMinutes(15))
+                    .getObjectRequest(
+                            GetObjectRequest.builder()
+                                    .bucket(r2Bucket)
+                                    .key(stagingKey)
+                                    .build()
+                    )
+                    .build();
+            return s3Presigner.presignGetObject(presignRequest).url().toString();
+        } catch (SdkException ex) {
+            log.error("R2 presign preview failed for staging key {}", stagingKey, ex);
+            return null;
+        }
     }
 
     private String signUploadTicket(
@@ -404,11 +430,13 @@ public class MediaService {
                 );
             }
 
+            log.error("R2 headObject failed while validating listing ticket", ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
 
         } catch (SdkException ex) {
+            log.error("R2 SDK error while validating listing ticket", ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
@@ -545,11 +573,13 @@ public class MediaService {
                         ErrorCode.INVALID_RETURN_EVIDENCE
                 );
             }
+            log.error("R2 headObject failed while validating return evidence ticket", ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
 
         } catch (SdkException ex) {
+            log.error("R2 SDK error while validating return evidence ticket", ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
@@ -613,7 +643,52 @@ public class MediaService {
             );
         }
 
-        // Đăng ký hành động dọn dẹp theo kết quả transaction.
+        ErrorCode invalidTokenError = ticket.destinationKey().startsWith("returns/")
+                ? ErrorCode.INVALID_RETURN_EVIDENCE
+                : ErrorCode.UPLOAD_TOKEN_INVALID;
+
+        // 1. Kiểm tra object đích chưa tồn tại trên R2 trước khi copy để chặn tái sử dụng
+        //    uploadToken đồng thời và tránh rollback xóa nhầm ảnh đã commit của giao dịch khác.
+        try {
+            s3Client.headObject(
+                    HeadObjectRequest.builder()
+                            .bucket(r2Bucket)
+                            .key(ticket.destinationKey())
+                            .build()
+            );
+            throw new BusinessException(invalidTokenError);
+        } catch (S3Exception ex) {
+            if (ex.statusCode() != 404) {
+                log.error("R2 headObject failed for destination key {}", ticket.destinationKey(), ex);
+                throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+            }
+        } catch (SdkException ex) {
+            log.error("R2 SDK error during headObject for destination key {}", ticket.destinationKey(), ex);
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        }
+
+        // 2. Copy sang đường dẫn chính thức trước; nếu thất bại thì không đăng ký xóa destinationKey.
+        try {
+            s3Client.copyObject(
+                    CopyObjectRequest.builder()
+                            .sourceBucket(r2Bucket)
+                            .sourceKey(ticket.sourceKey())
+                            .destinationBucket(r2Bucket)
+                            .destinationKey(ticket.destinationKey())
+                            .build()
+            );
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                throw new BusinessException(invalidTokenError);
+            }
+            log.error("R2 copyObject failed from {} to {}", ticket.sourceKey(), ticket.destinationKey(), ex);
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (SdkException ex) {
+            log.error("R2 SDK error during copyObject from {} to {}", ticket.sourceKey(), ticket.destinationKey(), ex);
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        }
+
+        // 3. Chỉ đăng ký TransactionSynchronization sau khi copyObject thành công.
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
 
@@ -634,7 +709,7 @@ public class MediaService {
                             );
 
                         } catch (SdkException ex) {
-                            log.warn(
+                            log.error(
                                     "R2 cleanup failed for object {}",
                                     keyToDelete,
                                     ex
@@ -643,22 +718,6 @@ public class MediaService {
                     }
                 }
         );
-
-        try {
-            s3Client.copyObject(
-                    CopyObjectRequest.builder()
-                            .sourceBucket(r2Bucket)
-                            .sourceKey(ticket.sourceKey())
-                            .destinationBucket(r2Bucket)
-                            .destinationKey(ticket.destinationKey())
-                            .build()
-            );
-
-        } catch (SdkException ex) {
-            throw new BusinessException(
-                    ErrorCode.MEDIA_STORAGE_UNAVAILABLE
-            );
-        }
     }
 
     public String presignImageUrl(String storedKey) {
@@ -673,8 +732,8 @@ public class MediaService {
             return storedKey;
         }
 
-        // Chỉ phục vụ object ảnh sản phẩm chính thức.
-        if (!storedKey.startsWith("listings/")) {
+        // Chỉ phục vụ object ảnh sản phẩm chính thức đúng định dạng key R2.
+        if (!storedKey.matches("listings/[0-9]+/[a-f0-9]{32}\\.(jpg|png|webp)")) {
             return null;
         }
 
@@ -692,6 +751,26 @@ public class MediaService {
         return s3Presigner.presignGetObject(request)
                 .url()
                 .toString();
+    }
+
+    /**
+     * Xóa best-effort object ảnh listings/ trên R2 (dùng trong afterCommit khi sửa/gỡ ảnh bài đăng).
+     */
+    public void deleteListingImageBestEffort(String objectKey) {
+        if (objectKey == null
+                || !objectKey.matches("listings/[0-9]+/[a-f0-9]{32}\\.(jpg|png|webp)")) {
+            return;
+        }
+        try {
+            s3Client.deleteObject(
+                    DeleteObjectRequest.builder()
+                            .bucket(r2Bucket)
+                            .key(objectKey)
+                            .build()
+            );
+        } catch (SdkException ex) {
+            log.error("R2 best-effort deleteObject failed for listing image {}", objectKey, ex);
+        }
     }
 
     public AiImage readImageForAi(String objectKey) {
@@ -713,39 +792,24 @@ public class MediaService {
         }
 
         try {
-            HeadObjectResponse head = s3Client.headObject(
-                    HeadObjectRequest.builder()
+            // Gọi trực tiếp getObjectAsBytes (bỏ headObject thừa) để giảm 1 vòng gọi R2 cho mỗi ảnh.
+            ResponseBytes<GetObjectResponse> objectBytes = s3Client.getObjectAsBytes(
+                    GetObjectRequest.builder()
                             .bucket(r2Bucket)
                             .key(objectKey)
                             .build()
             );
 
-            Long size = head.contentLength();
-            String mimeType = head.contentType();
+            String mimeType = objectBytes.response().contentType();
+            byte[] content = objectBytes.asByteArray();
 
-            if (size == null
-                    || size <= 0
-                    || size > 3L * 1024 * 1024
+            if (content.length == 0
+                    || content.length > 3L * 1024 * 1024
                     || !(
                     "image/jpeg".equals(mimeType)
                             || "image/png".equals(mimeType)
                             || "image/webp".equals(mimeType)
             )) {
-
-                throw new BusinessException(
-                        ErrorCode.INVALID_AI_INPUT
-                );
-            }
-
-            byte[] content = s3Client.getObjectAsBytes(
-                    GetObjectRequest.builder()
-                            .bucket(r2Bucket)
-                            .key(objectKey)
-                            .build()
-            ).asByteArray();
-
-            if (content.length == 0
-                    || content.length > 3L * 1024 * 1024) {
 
                 throw new BusinessException(
                         ErrorCode.INVALID_AI_INPUT
@@ -762,11 +826,13 @@ public class MediaService {
                 );
             }
 
+            log.error("R2 getObjectAsBytes failed for AI image {}", objectKey, ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
 
         } catch (SdkException ex) {
+            log.error("R2 SDK error while reading AI image {}", objectKey, ex);
             throw new BusinessException(
                     ErrorCode.MEDIA_STORAGE_UNAVAILABLE
             );
@@ -849,8 +915,10 @@ public class MediaService {
             if (ex.statusCode() == 404) {
                 throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
             }
+            log.error("R2 S3Exception while validating upload ticket", ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         } catch (SdkException ex) {
+            log.error("R2 SdkException while validating upload ticket", ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
@@ -965,8 +1033,10 @@ public class MediaService {
             if (ex.statusCode() == 404) {
                 throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
             }
+            log.error("R2 S3Exception while validating upload ticket", ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         } catch (SdkException ex) {
+            log.error("R2 SdkException while validating upload ticket", ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
@@ -1077,7 +1147,9 @@ public class MediaService {
                     reader.dispose();
                 }
 
-            } catch (IOException | IllegalArgumentException ex) {
+            } catch (BusinessException ex) {
+                throw ex;
+            } catch (IOException | RuntimeException ex) {
                 throw invalidImage();
             }
         }

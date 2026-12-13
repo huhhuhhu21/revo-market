@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import com.revo.backend.order.entity.OrderStatus;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -19,6 +20,27 @@ import java.util.List;
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
     Optional<Order> findByPurchaseRequest_Id(Long requestId);
+
+    @EntityGraph(attributePaths = {"listing", "buyer", "seller"})
+    @Query("""
+        SELECT o
+        FROM Order o
+        WHERE (
+            (:role = 'ALL' AND (
+                o.buyer.id = :userId OR o.seller.id = :userId
+            ))
+            OR (:role = 'BUYER' AND o.buyer.id = :userId)
+            OR (:role = 'SELLER' AND o.seller.id = :userId)
+        )
+        AND o.status IN :statuses
+        ORDER BY o.createdAt DESC, o.id DESC
+        """)
+    Page<Order> findVisibleOrdersPage(
+            @Param("userId") Long userId,
+            @Param("role") String role,
+            @Param("statuses") List<OrderStatus> statuses,
+            Pageable pageable
+    );
 
     @Query("""
         SELECT o
@@ -81,6 +103,20 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
         JOIN FETCH o.seller s
         LEFT JOIN FETCH o.canceledBy
         WHERE o.id = :orderId
+        """)
+    Optional<Order> findOrderDetailById(
+            @Param("orderId") Long orderId
+    );
+
+    @Query("""
+        SELECT o
+        FROM Order o
+        JOIN FETCH o.purchaseRequest
+        JOIN FETCH o.listing
+        JOIN FETCH o.buyer b
+        JOIN FETCH o.seller s
+        LEFT JOIN FETCH o.canceledBy
+        WHERE o.id = :orderId
           AND (
               b.id = :userId
               OR s.id = :userId
@@ -114,7 +150,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             )
         ) AS jt
         WHERE o.id = :orderId
-        ORDER BY jt.recorded_at ASC, jt.seq_no ASC
+        ORDER BY jt.seq_no ASC
         """, nativeQuery = true)
     List<Object[]> findShippingTimeline(
             @Param("orderId") Long orderId
@@ -150,7 +186,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     );
 
     @Query(value = """
-    SELECT jt.recorded_at, jt.reason
+    SELECT jt.recorded_at, jt.reason, jt.actor_type
     FROM orders o
     JOIN JSON_TABLE(
         o.shipping_history,
@@ -159,7 +195,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             seq_no FOR ORDINALITY,
             event_type VARCHAR(64) PATH '$.event_type',
             recorded_at VARCHAR(48) PATH '$.recorded_at',
-            reason VARCHAR(2000) PATH '$.reason'
+            reason VARCHAR(2000) PATH '$.reason',
+            actor_type VARCHAR(24) PATH '$.actor_type'
         )
     ) AS jt
     WHERE o.id = :orderId
@@ -447,7 +484,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      jt.actor_type,
      jt.actor_user_id,
      jt.reason,
-     jt.recorded_at,
+     COALESCE(jt.actual_at, jt.recorded_at),
      jt.admin_id
     FROM orders o
     JOIN JSON_TABLE(
@@ -459,6 +496,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       actor_type VARCHAR(24) PATH '$.actor_type',
       actor_user_id BIGINT PATH '$.actor_user_id',
       reason VARCHAR(2000) PATH '$.reason',
+      actual_at VARCHAR(48) PATH '$.actual_at',
       recorded_at VARCHAR(48) PATH '$.recorded_at',
       admin_id BIGINT PATH '$.admin_id'
      )
@@ -554,13 +592,49 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       AND o.picked_up_at IS NULL
       AND (
           (o.payment_method = 'COD' AND o.cod_status = 'NOT_COLLECTED' AND o.created_at < :cutoff)
-          OR (o.payment_method = 'ONLINE' AND o.cod_status = 'HELD' AND o.cod_collected_at < :cutoff)
+          OR (o.payment_method = 'ONLINE' AND o.cod_status = 'HELD' AND COALESCE(o.cod_collected_at, o.created_at) < :cutoff)
       )
-    ORDER BY o.created_at ASC, o.id ASC
+      AND o.id > :afterId
+    ORDER BY o.id ASC
     LIMIT 100
     """, nativeQuery = true)
     List<Long> findExpiredPickupOrderIds(
-            @Param("cutoff") LocalDateTime cutoff
+            @Param("cutoff") LocalDateTime cutoff,
+            @Param("afterId") Long afterId
+    );
+
+    default List<Long> findExpiredPickupOrderIds(LocalDateTime cutoff) {
+        return findExpiredPickupOrderIds(cutoff, 0L);
+    }
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'COD_REFUNDED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SYSTEM',
+            'admin_id', NULL,
+            'actor_user_id', NULL,
+            'buyer_id', :buyerId,
+            'amount', :refundAmount,
+            'reason', :reason
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendCodRefundedEvent(
+            @Param("orderId") Long orderId,
+            @Param("buyerId") Long buyerId,
+            @Param("refundAmount") Long refundAmount,
+            @Param("isoAt") String isoAt,
+            @Param("reason") String reason,
+            @Param("now") LocalDateTime now
     );
 
     @Modifying(flushAutomatically = true)
@@ -603,6 +677,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       AND o.cod_collected_at IS NOT NULL
       AND o.cod_settled_at IS NULL
       AND o.cod_refunded_at IS NULL
+      AND o.id > :afterId
       AND NOT EXISTS (
           SELECT 1
           FROM return_requests r
@@ -612,12 +687,17 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                 'HANDOVER_EXPIRED'
             )
       )
-    ORDER BY o.delivered_at ASC, o.id ASC
+    ORDER BY o.id ASC
     LIMIT 100
     """, nativeQuery = true)
     List<Long> findAutoCompletableOrderIds(
-            @Param("cutoff") LocalDateTime cutoff
+            @Param("cutoff") LocalDateTime cutoff,
+            @Param("afterId") Long afterId
     );
+
+    default List<Long> findAutoCompletableOrderIds(LocalDateTime cutoff) {
+        return findAutoCompletableOrderIds(cutoff, 0L);
+    }
 
     @Query(value = """
     SELECT o.id
@@ -631,6 +711,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       AND o.cod_settled_at IS NULL
       AND o.cod_refunded_at IS NULL
       AND o.canceled_at IS NULL
+      AND o.id > :afterId
       AND NOT EXISTS (
           SELECT 1
           FROM return_requests r
@@ -640,12 +721,17 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                 'HANDOVER_EXPIRED'
             )
       )
-    ORDER BY o.delivered_at ASC, o.id ASC
+    ORDER BY o.id ASC
     LIMIT 100
     """, nativeQuery = true)
     List<Long> findCodSettlementCandidates(
-            @Param("cutoff") LocalDateTime cutoff
+            @Param("cutoff") LocalDateTime cutoff,
+            @Param("afterId") Long afterId
     );
+
+    default List<Long> findCodSettlementCandidates(LocalDateTime cutoff) {
+        return findCodSettlementCandidates(cutoff, 0L);
+    }
 
     @Modifying(flushAutomatically = true)
     @Query(value = """
@@ -743,8 +829,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     WHERE o.status = 'PENDING_PAYMENT'
     AND o.payment_expires_at IS NOT NULL
     AND o.payment_expires_at < :now
-    ORDER BY o.payment_expires_at ASC, o.id ASC
+    AND o.id > :afterId
+    ORDER BY o.id ASC
     LIMIT 100
     """, nativeQuery = true)
-    List<Long> findExpiredPaymentOrderIds(@Param("now") LocalDateTime now);
+    List<Long> findExpiredPaymentOrderIds(
+            @Param("now") LocalDateTime now,
+            @Param("afterId") Long afterId
+    );
+
+    default List<Long> findExpiredPaymentOrderIds(LocalDateTime now) {
+        return findExpiredPaymentOrderIds(now, 0L);
+    }
 }

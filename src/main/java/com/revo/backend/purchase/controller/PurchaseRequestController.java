@@ -12,9 +12,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
 import com.revo.backend.purchase.dto.SentPurchaseRequestPage;
-import com.revo.backend.purchase.dto.SentPurchaseRequestItem;
-import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
-import java.util.List;
+import com.revo.backend.purchase.dto.ReceivedPurchaseRequestPage;
 import com.revo.backend.purchase.dto.AcceptPurchaseRequestResponse;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
@@ -44,23 +42,27 @@ public class PurchaseRequestController {
     }
 
     @GetMapping("/sent")
-    public List<SentPurchaseRequestItem> getSentRequests(
+    public SentPurchaseRequestPage getSentRequests(
             @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal Jwt jwt
     ) {
         Long buyerId = Long.parseLong(jwt.getSubject());
 
-        return service.getSentRequests(buyerId, status);
+        return service.getSentRequests(buyerId, status, page, size);
     }
 
     @GetMapping("/received")
-    public List<ReceivedPurchaseRequestItem> getReceivedRequests(
+    public ReceivedPurchaseRequestPage getReceivedRequests(
             @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal Jwt jwt
     ) {
         Long sellerId = Long.parseLong(jwt.getSubject());
 
-        return service.getReceivedRequests(sellerId, status);
+        return service.getReceivedRequests(sellerId, status, page, size);
     }
 
     @GetMapping("/{requestId}")

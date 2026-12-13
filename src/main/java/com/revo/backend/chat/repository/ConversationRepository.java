@@ -14,6 +14,18 @@ import org.springframework.data.repository.query.Param;
 
 public interface ConversationRepository extends JpaRepository<Conversation, Long> {
 
+    interface ParticipantIds {
+        Long getUser1Id();
+        Long getUser2Id();
+    }
+
+    /**
+     * Đọc scalar (user1Id, user2Id) để không nạp sẵn entity User vào Hibernate L1 cache
+     * trước khi gọi userRepository.findByIdForUpdate(...).
+     */
+    @Query("SELECT c.user1.id AS user1Id, c.user2.id AS user2Id FROM Conversation c WHERE c.id = :conversationId")
+    Optional<ParticipantIds> findParticipantIdsById(@Param("conversationId") Long conversationId);
+
     @EntityGraph(attributePaths = {"user1", "user2"})
     @Query("SELECT c FROM Conversation c WHERE c.id = :conversationId")
     Optional<Conversation> findDetailById(@Param("conversationId") Long conversationId);

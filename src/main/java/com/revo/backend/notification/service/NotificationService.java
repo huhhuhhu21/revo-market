@@ -40,7 +40,7 @@ public class NotificationService {
             int size,
             String rawUnreadOnly
     ) {
-        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
 

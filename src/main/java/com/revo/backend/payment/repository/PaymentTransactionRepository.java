@@ -22,11 +22,26 @@ public interface PaymentTransactionRepository
     @Query("SELECT t FROM PaymentTransaction t WHERE t.txnRef = :txnRef")
     Optional<PaymentTransaction> findByTxnRefForUpdate(@Param("txnRef") String txnRef);
 
+    /**
+     * Hết hạn các giao dịch PENDING của đơn hàng bằng tham số kiểu enum (tương thích Hibernate 7).
+     */
     @Modifying(flushAutomatically = true)
     @Query("""
-  UPDATE PaymentTransaction t
-  SET t.status = 'EXPIRED'
-  WHERE t.order.id = :orderId AND t.status = 'PENDING'
- """)
-    int expirePendingByOrderId(@Param("orderId") Long orderId);
+            UPDATE PaymentTransaction t
+            SET t.status = :expiredStatus
+            WHERE t.order.id = :orderId AND t.status = :pendingStatus
+            """)
+    int expirePendingByOrderId(
+            @Param("orderId") Long orderId,
+            @Param("pendingStatus") PaymentTransaction.Status pendingStatus,
+            @Param("expiredStatus") PaymentTransaction.Status expiredStatus
+    );
+
+    default int expirePendingByOrderId(Long orderId) {
+        return expirePendingByOrderId(
+                orderId,
+                PaymentTransaction.Status.PENDING,
+                PaymentTransaction.Status.EXPIRED
+        );
+    }
 }

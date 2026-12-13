@@ -21,6 +21,7 @@ public class AdminStatisticsRepository {
     COALESCE(SUM(CASE WHEN status = 'RESTRICTED' THEN 1 ELSE 0 END), 0) AS restricted_users
    FROM users
    WHERE role = 'USER'
+     AND email_verified = 1
      AND status IN ('ACTIVE', 'RESTRICTED')
    """).getSingleResult();
 

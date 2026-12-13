@@ -7,14 +7,23 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.OtpCodeRepository;
 import com.revo.backend.auth.repository.RefreshTokenRepository;
 import com.revo.backend.auth.repository.UserRepository;
+import com.revo.backend.chat.ws.ChatWebSocketHandler;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.persistence.EntityManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -22,28 +31,12 @@ import java.time.*;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.util.Locale;
-
-import java.util.Locale;
-
-import org.springframework.transaction.interceptor.TransactionAspectSupport;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import tools.jackson.databind.JsonNode;
-import jakarta.persistence.EntityManager;
-
 
 @Service
 public class AuthService {
 
     private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+            Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
 
     private static final Logger log =
             LoggerFactory.getLogger(AuthService.class);
@@ -77,6 +70,7 @@ public class AuthService {
     }
 
     private final RefreshTokenRepository refreshTokenRepository;
+    private final ChatWebSocketHandler chatWebSocketHandler;
 
     public AuthService(
             UserRepository userRepository,
@@ -85,7 +79,8 @@ public class AuthService {
             EmailOtpSender emailOtpSender,
             TokenService tokenService,
             RefreshTokenRepository refreshTokenRepository,
-            EntityManager entityManager
+            EntityManager entityManager,
+            ChatWebSocketHandler chatWebSocketHandler
     ) {
         this.userRepository = userRepository;
         this.otpCodeRepository = otpCodeRepository;
@@ -99,7 +94,7 @@ public class AuthService {
         this.refreshTokenRepository = refreshTokenRepository;
 
         this.entityManager = entityManager;
-
+        this.chatWebSocketHandler = chatWebSocketHandler;
     }
 
     @Transactional
@@ -118,8 +113,7 @@ public class AuthService {
 
         String fullName = request.fullName().strip();
 
-        if (email.length() > 254
-                || !EMAIL_PATTERN.matcher(email).matches()) {
+        if (!isValidEmail(email)) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
             );
@@ -294,6 +288,11 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.ACCOUNT_NOT_FOUND
                 ));
+
+        // Không làm lộ sự tồn tại userId thuộc ADMIN qua endpoint đăng ký công khai
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_FOUND);
+        }
 
         // 2. Chỉ tài khoản chưa xác minh mới được gửi lại.
         if (user.getStatus() != User.Status.PENDING_VERIFICATION) {
@@ -543,8 +542,9 @@ public class AuthService {
             );
         }
 
-        // 5. Đánh dấu thu hồi phiên.
+        // 5. Đánh dấu thu hồi phiên và đóng WebSocket của đúng sid sau khi commit.
         session.revoke(now);
+        runAfterCommit(() -> chatWebSocketHandler.disconnectSession(userId, sessionId));
     }
 
 
@@ -574,7 +574,7 @@ public class AuthService {
 
         String email = login.toLowerCase(Locale.ROOT);
 
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
+        if (!isValidEmail(email)) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
             );
@@ -754,15 +754,19 @@ public class AuthService {
         );
 
         user.changePasswordHash(newPasswordHash);
+        // Xóa trạng thái khóa đăng nhập tạm thời sau khi đặt lại mật khẩu thành công.
+        user.clearLoginFailures();
 
         // 10. Đánh dấu OTP đã sử dụng.
         otpCode.markConsumed(now);
 
-        // 11. Thu hồi tất cả phiên của tài khoản.
+        // 11. Thu hồi tất cả phiên của tài khoản và đóng toàn bộ WebSocket sau khi commit.
+        Long targetUserId = user.getId();
         refreshTokenRepository.revokeAllActiveByUserId(
-                user.getId(),
+                targetUserId,
                 now
         );
+        runAfterCommit(() -> chatWebSocketHandler.disconnectAllUserSessions(targetUserId));
     }
 
 
@@ -815,6 +819,8 @@ public class AuthService {
 
 
         user.updatePasswordHash(newPasswordHash);
+        // Xóa trạng thái khóa đăng nhập tạm thời sau khi đổi mật khẩu thành công.
+        user.clearLoginFailures();
 
         // Thu hồi tất cả phiên, gồm phiên hiện tại.
         LocalDateTime now =
@@ -824,6 +830,42 @@ public class AuthService {
                 userId,
                 now
         );
+        // Đóng toàn bộ WebSocket của tài khoản sau khi thu hồi phiên thành công.
+        runAfterCommit(() -> chatWebSocketHandler.disconnectAllUserSessions(userId));
+    }
+
+    private static boolean isValidEmail(String email) {
+        if (email == null || email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()) {
+            return false;
+        }
+        try {
+            InternetAddress address = new InternetAddress(email, true);
+            return email.equalsIgnoreCase(address.getAddress());
+        } catch (AddressException ex) {
+            return false;
+        }
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        Runnable safeAction = () -> {
+            try {
+                action.run();
+            } catch (RuntimeException ex) {
+                log.warn("Post-commit WebSocket disconnect failed", ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            safeAction.run();
+                        }
+                    }
+            );
+        } else {
+            safeAction.run();
+        }
     }
 
     @Transactional(readOnly = true)
@@ -846,8 +888,8 @@ public class AuthService {
                 user.getAddressLine(),
                 user.getProvince(),
                 user.getWard(),
-                user.getCreatedAt().toInstant(ZoneOffset.UTC),
-                user.getUpdatedAt().toInstant(ZoneOffset.UTC)
+                user.getCreatedAt().atOffset(ZoneOffset.UTC),
+                user.getUpdatedAt().atOffset(ZoneOffset.UTC)
         );
     }
 
@@ -997,13 +1039,43 @@ public class AuthService {
             }
         }
 
-        userRepository.saveAndFlush(user);
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            if (isPhoneUniqueConflict(ex)) {
+                throw new BusinessException(
+                        ErrorCode.CONTACT_ALREADY_USED
+                );
+            }
+            throw ex;
+        }
 
         // Đọc lại các giá trị do database cập nhật.
         entityManager.refresh(user);
 
         // Tái sử dụng response của A10.
         return getMyProfile(userId);
+    }
+
+    /**
+     * Nhận diện xung đột ràng buộc UNIQUE số điện thoại (MySQL error 1062 / uq_users_phone).
+     */
+    private static boolean isPhoneUniqueConflict(DataIntegrityViolationException ex) {
+        Throwable cause = ex;
+        while (cause != null) {
+            if (cause instanceof java.sql.SQLException sqlEx && sqlEx.getErrorCode() == 1062) {
+                String msg = sqlEx.getMessage();
+                if (msg == null || msg.contains("uq_users_phone") || msg.contains("phone")) {
+                    return true;
+                }
+            }
+            String message = cause.getMessage();
+            if (message != null && message.contains("uq_users_phone")) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private String parseProfileText(
@@ -1054,7 +1126,7 @@ public class AuthService {
                 user.getId(),
                 user.getFullName(),
                 user.getAvatarUrl(),
-                user.getCreatedAt().toInstant(ZoneOffset.UTC)
+                user.getCreatedAt().atOffset(ZoneOffset.UTC)
         );
     }
 

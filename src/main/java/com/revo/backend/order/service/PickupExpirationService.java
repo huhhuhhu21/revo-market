@@ -107,6 +107,7 @@ public class PickupExpirationService {
 
         // 7. Hủy đơn bởi SYSTEM.
         // canceledBy = null.
+        boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.cancelBeforePickup(
                 null,
                 cancelReason,
@@ -120,7 +121,7 @@ public class PickupExpirationService {
         orderRepository.saveAndFlush(order);
         listingRepository.saveAndFlush(listing);
 
-        // 9. Ghi lịch sử hủy bởi SYSTEM.
+        // 9. Ghi lịch sử hủy bởi SYSTEM (và COD_REFUNDED nếu đơn ONLINE đã thanh toán).
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
 
@@ -141,21 +142,24 @@ public class PickupExpirationService {
             );
         }
 
+        List<Notification> notifications = new java.util.ArrayList<>();
+        notifications.add(Notification.orderCancellation(order.getBuyer(), orderId, false));
+        notifications.add(Notification.orderCancellation(order.getSeller(), orderId, false));
+
+        if (refundedOnline) {
+            orderRepository.appendCodRefundedEvent(
+                    orderId,
+                    order.getBuyer().getId(),
+                    order.getCodAmount(),
+                    isoAt,
+                    cancelReason,
+                    now
+            );
+            notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+        }
+
         // 10. Thông báo cho người mua và người bán.
-        notificationRepository.saveAll(
-                List.of(
-                        Notification.orderCancellation(
-                                order.getBuyer(),
-                                orderId,
-                                false
-                        ),
-                        Notification.orderCancellation(
-                                order.getSeller(),
-                                orderId,
-                                false
-                        )
-                )
-        );
+        notificationRepository.saveAll(notifications);
 
         // Transaction thành công.
         return true;

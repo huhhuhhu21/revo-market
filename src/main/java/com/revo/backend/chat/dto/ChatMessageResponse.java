@@ -16,6 +16,10 @@ public record ChatMessageResponse(
         OffsetDateTime seenAt,
         String status
 ) {
+    /**
+     * Hợp đồng API Chat F02/F03 dùng tên trường {@code isAccessible}
+     * (khác với {@code detailAccessible} ở Order/PurchaseRequest DTO); giữ nguyên để không vỡ JSON client.
+     */
     public record SharedListingRef(
             Long id,
             String currentTitle,

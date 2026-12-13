@@ -31,7 +31,7 @@ public class AdminStatisticsService {
     @Transactional(readOnly = true)
     public AdminStatisticsResponse getStatistics(
             Long adminId,
-            Map<String, String> queryParams
+            Map<String, ?> queryParams
     ) {
         User admin = userRepository.findById(adminId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));

@@ -1,58 +1,47 @@
 package com.revo.backend.listing.service;
 
+import com.revo.backend.auth.entity.User;
+import com.revo.backend.auth.repository.UserRepository;
+import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.Category;
+import com.revo.backend.category.repository.CategoryRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.*;
 import com.revo.backend.listing.entity.*;
 import com.revo.backend.listing.repository.*;
+import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
+import jakarta.persistence.EntityManager;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
-import com.revo.backend.auth.entity.User;
-import com.revo.backend.category.CategoryStatus;
-import com.revo.backend.listing.dto.ListingDetailResponse;
-import com.revo.backend.listing.entity.ListingStatus;
-
-import com.revo.backend.auth.repository.UserRepository;
-import com.revo.backend.category.entity.Category;
-import com.revo.backend.category.repository.CategoryRepository;
-import com.revo.backend.media.service.MediaService;
-import com.revo.backend.listing.dto.CreateListingRequest;
-
-import jakarta.persistence.EntityManager;
-
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.Objects;
-import java.util.Set;
-import tools.jackson.databind.JsonNode;
-
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
-import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
 public class ListingService {
 
-    private static final int PAGE_SIZE = 20;
-    private static final int MAX_PAGE = Integer.MAX_VALUE / PAGE_SIZE;
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 50;
+    private static final long MAX_LISTED_PRICE = 100_000_000_000L;
 
     private final ListingRepository listingRepository;
     private final ListingImageRepository imageRepository;
@@ -87,8 +76,8 @@ public class ListingService {
     @Transactional(readOnly = true)
     public ListingSearchResponse search(ListingSearchRequest request) {
 
-        int page = parsePage(request.page());
-        validateSize(request.size());
+        int size = parseSize(request.size());
+        int page = parsePage(request.page(), size);
 
         String keyword = optionalText(request.q(), 100);
 
@@ -117,7 +106,7 @@ public class ListingService {
 
         Pageable pageable = PageRequest.of(
                 page,
-                PAGE_SIZE,
+                size,
                 Sort.by(
                         Sort.Order.desc("createdAt"),
                         Sort.Order.desc("id")
@@ -137,15 +126,7 @@ public class ListingService {
                 .map(ProductListing::getId)
                 .toList();
 
-        Map<Long, String> thumbnails = ids.isEmpty()
-                ? Map.of()
-                : imageRepository.findCoverImages(ids)
-                .stream()
-                .collect(Collectors.toMap(
-                        ListingImage::getListingId,
-                        image -> mediaService.presignImageUrl(image.getImageUrl()),
-                        (first, ignored) -> first
-                ));
+        Map<Long, String> thumbnails = loadCoverThumbnails(ids);
 
         List<ListingSearchResponse.ListingCard> items =
                 result.getContent()
@@ -159,10 +140,30 @@ public class ListingService {
         return new ListingSearchResponse(
                 items,
                 page,
-                PAGE_SIZE,
+                size,
                 result.getTotalElements(),
                 result.hasNext()
         );
+    }
+
+    /**
+     * Nạp ảnh bìa theo lô và bỏ qua giá trị URL null để tránh NullPointerException khi gom Map.
+     */
+    private Map<Long, String> loadCoverThumbnails(List<Long> listingIds) {
+        if (listingIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> thumbnails = new HashMap<>();
+        for (ListingImage image : imageRepository.findCoverImages(listingIds)) {
+            if (thumbnails.containsKey(image.getListingId())) {
+                continue;
+            }
+            String url = mediaService.presignImageUrl(image.getImageUrl());
+            if (url != null) {
+                thumbnails.put(image.getListingId(), url);
+            }
+        }
+        return thumbnails;
     }
 
     private ListingSearchResponse.ListingCard toCard(
@@ -186,31 +187,33 @@ public class ListingService {
         );
     }
 
-    private static int parsePage(String raw) {
-        if (raw == null) {
-            return 0;
+    private static int parseSize(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_PAGE_SIZE;
         }
-
         try {
-            int page = Integer.parseInt(raw.trim());
-
-            if (page < 0 || page > MAX_PAGE) {
+            int size = Integer.parseInt(raw.trim());
+            if (size < 1 || size > MAX_PAGE_SIZE) {
                 throw new NumberFormatException();
             }
-
-            return page;
+            return size;
         } catch (NumberFormatException ex) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_PAGINATION
-            );
+            throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
     }
 
-    private static void validateSize(String raw) {
-        if (raw != null && !raw.trim().equals("20")) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_PAGINATION
-            );
+    private static int parsePage(String raw, int size) {
+        if (raw == null || raw.isBlank()) {
+            return 0;
+        }
+        try {
+            int page = Integer.parseInt(raw.trim());
+            if (page < 0 || (long) page * size > Integer.MAX_VALUE) {
+                throw new NumberFormatException();
+            }
+            return page;
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
     }
 
@@ -241,7 +244,7 @@ public class ListingService {
         }
 
         try {
-            return ItemCondition.valueOf(raw.trim());
+            return ItemCondition.valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_FILTER);
         }
@@ -317,23 +320,37 @@ public class ListingService {
                     ) > 0;
         }
 
+        // 5b. ADMIN ACTIVE được phép xem chi tiết bài chưa xóa (kể cả bài bị ẩn hoặc không công khai).
+        boolean isActiveAdmin = false;
+        if (!isOwner && !publicVisible && !isRelatedBuyer && viewerId != null) {
+            isActiveAdmin = userRepository.findById(viewerId)
+                    .map(u -> u.getRole() == User.Role.ADMIN && u.getStatus() == User.Status.ACTIVE)
+                    .orElse(false);
+        }
+
         // 6. Không đủ quyền thì trả 404.
-        if (!isOwner && !publicVisible && !isRelatedBuyer) {
+        if (!isOwner && !publicVisible && !isRelatedBuyer && !isActiveAdmin) {
             throw new BusinessException(
                     ErrorCode.LISTING_NOT_FOUND
             );
         }
 
-        // 7. Lấy hình ảnh.
+        // 7. Lấy hình ảnh (bỏ qua ảnh có URL presign null để tránh phần tử null trong JSON).
         List<ListingDetailResponse.ImageInfo> images =
                 imageRepository
                         .findByListing_IdOrderBySortOrderAsc(listingId)
                         .stream()
-                        .map(image -> new ListingDetailResponse.ImageInfo(
-                                image.getId(),
-                                mediaService.presignImageUrl(image.getImageUrl()),
-                                image.getSortOrder()
-                        ))
+                        .map(image -> {
+                            String presignedUrl = mediaService.presignImageUrl(image.getImageUrl());
+                            return presignedUrl == null
+                                    ? null
+                                    : new ListingDetailResponse.ImageInfo(
+                                            image.getId(),
+                                            presignedUrl,
+                                            image.getSortOrder()
+                                    );
+                        })
+                        .filter(Objects::nonNull)
                         .toList();
 
         // 8. Chỉ tính quyền quản lý khi là chủ bài.
@@ -460,7 +477,10 @@ public class ListingService {
                         == CategoryStatus.ACTIVE;
 
         boolean canEdit =
-                unlocked && (available || restorableReason);
+                unlocked
+                        && (available || restorableReason)
+                        && listing.getSeller().isEmailVerified()
+                        && hasContactPhone;
 
         boolean canHide =
                 unlocked && available;
@@ -474,8 +494,9 @@ public class ListingService {
                         && categoryActive;
 
 
+        // Tách riêng canDelete khỏi canEdit: chủ bài vẫn được xóa bài dù chưa cập nhật SĐT
         boolean canDelete =
-                canEdit;
+                unlocked && (available || restorableReason);
 
         // Có thể kết thúc yêu cầu PENDING khi mark-sold.
         boolean canMarkSold =
@@ -494,10 +515,12 @@ public class ListingService {
             lockReason = "Bài đang có yêu cầu mua hoặc đơn xử lý.";
         } else if (listing.getStatus() == ListingStatus.SOLD) {
             lockReason = "Bài đã bán không thể chỉnh sửa.";
+        } else if ((available || restorableReason) && !listing.getSeller().isEmailVerified()) {
+            lockReason = "Tài khoản chưa xác minh email.";
+        } else if ((available || restorableReason) && !hasContactPhone) {
+            lockReason = "Vui lòng bổ sung số điện thoại liên hệ.";
         } else if (restorableReason && !categoryActive) {
             lockReason = "Danh mục đã ngừng hoạt động.";
-        } else if (restorableReason && !hasContactPhone) {
-            lockReason = "Cần cập nhật số điện thoại liên hệ.";
         }
 
         return new OwnerActions(
@@ -567,7 +590,7 @@ public class ListingService {
         try {
             price = request.listedPrice().longValueExact();
 
-            if (price <= 0) {
+            if (price <= 0 || price > MAX_LISTED_PRICE) {
                 throw new ArithmeticException();
             }
 
@@ -704,9 +727,10 @@ public class ListingService {
             );
         }
 
-        // 2. Khóa tài khoản trước, cùng thứ tự với B07.
+        // 2. Khóa chia sẻ tài khoản (User[S] -> Listing[X]) để đồng bộ với AdminRestrictionService
+        //    mà vẫn tương thích với S-lock của INSERT notifications.
         User seller = userRepository
-                .findByIdForUpdate(sellerId)
+                .findByIdForShare(sellerId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
@@ -715,15 +739,16 @@ public class ListingService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        if (seller.getStatus() != User.Status.ACTIVE) {
+        if (!seller.isEmailVerified()
+                || seller.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
-                    ErrorCode.ACCOUNT_RESTRICTED
+                    ErrorCode.ACCOUNT_NOT_VERIFIED
             );
         }
 
-        if (!seller.isEmailVerified()) {
+        if (seller.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(
-                    ErrorCode.ACCOUNT_NOT_VERIFIED
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -776,7 +801,11 @@ public class ListingService {
             );
         }
 
-        // 5. Không sửa khi có yêu cầu mua hoặc đơn đang xử lý.
+        // 5. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua / đơn đang xử lý.
+        purchaseRequestRepository.expirePendingForListing(
+                listingId,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
+        );
         if (listingRepository.countPendingRequests(listingId) > 0
                 || listingRepository.countActiveOrders(listingId) > 0) {
             throw new BusinessException(
@@ -793,10 +822,13 @@ public class ListingService {
         Long price = patchPositiveLong(
                 patch, "listedPrice"
         );
+        if (price != null && price > MAX_LISTED_PRICE) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
 
         ItemCondition condition = patchCondition(patch);
 
-        // Chỉ kiểm tra danh mục ACTIVE nếu client đổi categoryId.
+        // Chỉ kiểm tra danh mục ACTIVE khi client đổi sang categoryId khác với hiện tại.
         Category category = null;
 
         if (patch.has("categoryId")) {
@@ -810,7 +842,8 @@ public class ListingService {
                             ErrorCode.CATEGORY_NOT_FOUND
                     ));
 
-            if (category.getStatus() != CategoryStatus.ACTIVE) {
+            boolean categoryChanged = !newCategoryId.equals(listing.getCategory().getId());
+            if (categoryChanged && category.getStatus() != CategoryStatus.ACTIVE) {
                 throw new BusinessException(
                         ErrorCode.CATEGORY_INACTIVE
                 );
@@ -878,6 +911,29 @@ public class ListingService {
             }
 
             imageRepository.saveAllAndFlush(replacement);
+
+            // Dọn best-effort các ảnh listings/ cũ không còn được tham chiếu sau khi transaction commit
+            Set<String> keptUrls = new HashSet<>();
+            for (ListingImage img : replacement) {
+                keptUrls.add(img.getImageUrl());
+            }
+            List<String> removedKeys = oldImages.stream()
+                    .map(ListingImage::getImageUrl)
+                    .filter(url -> url != null && url.startsWith("listings/") && !keptUrls.contains(url))
+                    .distinct()
+                    .toList();
+            if (!removedKeys.isEmpty() && TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                for (String key : removedKeys) {
+                                    mediaService.deleteListingImageBestEffort(key);
+                                }
+                            }
+                        }
+                );
+            }
         }
 
         // 10. Lưu và trả kết quả.
@@ -982,7 +1038,7 @@ public class ListingService {
             );
         }
 
-        return switch (value.textValue()) {
+        return switch (value.textValue().trim().toUpperCase(Locale.ROOT)) {
             case "NEW" -> ItemCondition.NEW;
             case "USED" -> ItemCondition.USED;
             default -> throw new BusinessException(
@@ -1171,9 +1227,9 @@ public class ListingService {
             );
         }
 
-        // 2. Khóa tài khoản người dùng.
+        // 2. Khóa chia sẻ tài khoản người dùng (User[S] -> Listing[X]).
         User seller = userRepository
-                .findByIdForUpdate(sellerId)
+                .findByIdForShare(sellerId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
@@ -1197,16 +1253,20 @@ public class ListingService {
                         ErrorCode.LISTING_NOT_FOUND
                 ));
 
-        // 4. Kiểm tra quyền sở hữu.
-        if (!listing.getSeller().getId().equals(sellerId)) {
+        // 4. Kiểm tra bài đã xóa trước để không lộ bài đã xóa của người khác qua 403 NOT_LISTING_OWNER.
+        boolean isOwner = listing.getSeller().getId().equals(sellerId);
+        if (listing.isDeleted()) {
+            if (isOwner) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        }
+
+        // 5. Kiểm tra quyền sở hữu.
+        if (!isOwner) {
             throw new BusinessException(
                     ErrorCode.NOT_LISTING_OWNER
             );
-        }
-
-        // 5. Bài đã xóa: trả thành công, không xử lý lại.
-        if (listing.isDeleted()) {
-            return;
         }
 
         // 6. Không cho xóa bài đang bị ADMIN ẩn.
@@ -1244,7 +1304,11 @@ public class ListingService {
             );
         }
 
-        // 9. Kiểm tra yêu cầu mua và đơn hàng đang xử lý.
+        // 9. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua và đơn hàng đang xử lý.
+        purchaseRequestRepository.expirePendingForListing(
+                listingId,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
+        );
         if (listingRepository.countPendingRequests(listingId) > 0
                 || listingRepository.countActiveOrders(listingId) > 0) {
 
@@ -1268,24 +1332,33 @@ public class ListingService {
             String rawSize,
             String rawStatus
     ) {
-        int page = parsePage(rawPage);
-        validateSize(rawSize);
+        User seller = userRepository.findById(sellerId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (seller.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        int size = parseSize(rawSize);
+        int page = parsePage(rawPage, size);
 
         ListingStatus status = null;
 
-        if (rawStatus != null && !rawStatus.equals("ALL")) {
-            try {
-                status = ListingStatus.valueOf(rawStatus);
-            } catch (IllegalArgumentException ex) {
-                throw new BusinessException(
-                        ErrorCode.INVALID_STATUS_FILTER
-                );
+        if (rawStatus != null && !rawStatus.isBlank()) {
+            String normalizedStatus = rawStatus.trim().toUpperCase(Locale.ROOT);
+            if (!normalizedStatus.equals("ALL")) {
+                try {
+                    status = ListingStatus.valueOf(normalizedStatus);
+                } catch (IllegalArgumentException ex) {
+                    throw new BusinessException(
+                            ErrorCode.INVALID_STATUS_FILTER
+                    );
+                }
             }
         }
 
         Pageable pageable = PageRequest.of(
                 page,
-                PAGE_SIZE,
+                size,
                 Sort.by(
                         Sort.Order.desc("createdAt"),
                         Sort.Order.desc("id")
@@ -1306,22 +1379,13 @@ public class ListingService {
             return new MyListingsResponse(
                     List.of(),
                     page,
-                    PAGE_SIZE,
+                    size,
                     result.getTotalElements(),
                     result.hasNext()
             );
         }
 
-        Map<Long, String> thumbnails =
-                imageRepository.findCoverImages(ids)
-                        .stream()
-                        .collect(Collectors.toMap(
-                                ListingImage::getListingId,
-                                image -> mediaService.presignImageUrl(
-                                        image.getImageUrl()
-                                ),
-                                (first, ignored) -> first
-                        ));
+        Map<Long, String> thumbnails = loadCoverThumbnails(ids);
 
         Set<Long> pendingIds = new HashSet<>(
                 listingRepository.findListingIdsWithPendingRequests(ids)
@@ -1351,7 +1415,7 @@ public class ListingService {
         return new MyListingsResponse(
                 items,
                 page,
-                PAGE_SIZE,
+                size,
                 result.getTotalElements(),
                 result.hasNext()
         );
@@ -1396,20 +1460,23 @@ public class ListingService {
             String rawSize,
             String rawStatus
     ) {
-        int page = parsePage(rawPage);
-        validateSize(rawSize);
+        int size = parseSize(rawSize);
+        int page = parsePage(rawPage, size);
 
         ListingStatus status = null;
 
-        if (rawStatus != null && !rawStatus.equals("ALL")) {
-            if (rawStatus.equals("AVAILABLE")) {
-                status = ListingStatus.AVAILABLE;
-            } else if (rawStatus.equals("SOLD")) {
-                status = ListingStatus.SOLD;
-            } else {
-                throw new BusinessException(
-                        ErrorCode.INVALID_STATUS_FILTER
-                );
+        if (rawStatus != null && !rawStatus.isBlank()) {
+            String normalizedStatus = rawStatus.trim().toUpperCase(Locale.ROOT);
+            if (!normalizedStatus.equals("ALL")) {
+                if (normalizedStatus.equals("AVAILABLE")) {
+                    status = ListingStatus.AVAILABLE;
+                } else if (normalizedStatus.equals("SOLD")) {
+                    status = ListingStatus.SOLD;
+                } else {
+                    throw new BusinessException(
+                            ErrorCode.INVALID_STATUS_FILTER
+                    );
+                }
             }
         }
 
@@ -1429,7 +1496,7 @@ public class ListingService {
 
         Pageable pageable = PageRequest.of(
                 page,
-                PAGE_SIZE,
+                size,
                 Sort.by(
                         Sort.Order.desc("createdAt"),
                         Sort.Order.desc("id")
@@ -1450,17 +1517,7 @@ public class ListingService {
                 .toList();
 
         // Dùng lại cơ chế lấy và ký URL ảnh của B02.
-        Map<Long, String> thumbnails = ids.isEmpty()
-                ? Map.of()
-                : imageRepository.findCoverImages(ids)
-                .stream()
-                .collect(Collectors.toMap(
-                        ListingImage::getListingId,
-                        image -> mediaService.presignImageUrl(
-                                image.getImageUrl()
-                        ),
-                        (first, ignored) -> first
-                ));
+        Map<Long, String> thumbnails = loadCoverThumbnails(ids);
 
         List<ListingSearchResponse.ListingCard> items =
                 result.getContent()
@@ -1474,7 +1531,7 @@ public class ListingService {
         return new ListingSearchResponse(
                 items,
                 page,
-                PAGE_SIZE,
+                size,
                 result.getTotalElements(),
                 result.hasNext()
         );
@@ -1488,9 +1545,9 @@ public class ListingService {
         // 1. Kiểm tra ID bài đăng.
         Long listingId = parseListingId(rawListingId);
 
-        // 2. Khóa tài khoản như B08/B09.
+        // 2. Khóa chia sẻ tài khoản (User[S] -> Listing[X]).
         User seller = userRepository
-                .findByIdForUpdate(sellerId)
+                .findByIdForShare(sellerId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
@@ -1514,16 +1571,16 @@ public class ListingService {
                         ErrorCode.LISTING_NOT_FOUND
                 ));
 
-        // 4. Kiểm tra quyền sở hữu.
-        if (!listing.getSeller().getId().equals(sellerId)) {
-            throw new BusinessException(
-                    ErrorCode.NOT_LISTING_OWNER
-            );
-        }
-
+        // 4. Kiểm tra bài đã xóa trước để không lộ bài đã xóa của người khác qua 403.
         if (listing.isDeleted()) {
             throw new BusinessException(
                     ErrorCode.LISTING_NOT_FOUND
+            );
+        }
+
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(
+                    ErrorCode.NOT_LISTING_OWNER
             );
         }
 
@@ -1533,7 +1590,11 @@ public class ListingService {
             );
         }
 
-        // 5. Không ẩn khi còn yêu cầu mua hoặc đơn đang xử lý.
+        // 5. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua hoặc đơn đang xử lý.
+        purchaseRequestRepository.expirePendingForListing(
+                listingId,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
+        );
         boolean hasPendingRequest =
                 listingRepository.countPendingRequests(
                         listingId
@@ -1586,9 +1647,9 @@ public class ListingService {
         // 1. Kiểm tra ID bài đăng.
         Long listingId = parseListingId(rawListingId);
 
-        // 2. Khóa tài khoản.
+        // 2. Khóa chia sẻ tài khoản (User[S] -> Listing[X]).
         User seller = userRepository
-                .findByIdForUpdate(sellerId)
+                .findByIdForShare(sellerId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
@@ -1612,16 +1673,16 @@ public class ListingService {
                         ErrorCode.LISTING_NOT_FOUND
                 ));
 
-        // 4. Kiểm tra quyền sở hữu.
-        if (!listing.getSeller().getId().equals(sellerId)) {
-            throw new BusinessException(
-                    ErrorCode.NOT_LISTING_OWNER
-            );
-        }
-
+        // 4. Kiểm tra bài đã xóa trước để không lộ bài đã xóa của người khác qua 403.
         if (listing.isDeleted()) {
             throw new BusinessException(
                     ErrorCode.LISTING_NOT_FOUND
+            );
+        }
+
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(
+                    ErrorCode.NOT_LISTING_OWNER
             );
         }
 
@@ -1682,7 +1743,11 @@ public class ListingService {
             );
         }
 
-        // 9. Không còn yêu cầu mua hoặc đơn đang xử lý.
+        // 9. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua hoặc đơn đang xử lý.
+        purchaseRequestRepository.expirePendingForListing(
+                listingId,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
+        );
         boolean hasPendingRequests =
                 listingRepository.countPendingRequests(
                         listingId
@@ -1739,8 +1804,9 @@ public class ListingService {
     ) {
         Long listingId = parseListingId(rawListingId);
 
+        // Khóa chia sẻ tài khoản (User[S] -> Listing[X]) chống deadlock với INSERT notifications.
         User seller = userRepository
-                .findByIdForUpdate(sellerId)
+                .findByIdForShare(sellerId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
@@ -1758,14 +1824,14 @@ public class ListingService {
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.LISTING_NOT_FOUND
                 ));
-        if (!listing.getSeller().getId().equals(sellerId)) {
-            throw new BusinessException(
-                    ErrorCode.NOT_LISTING_OWNER
-            );
-        }
         if (listing.isDeleted()) {
             throw new BusinessException(
                     ErrorCode.LISTING_NOT_FOUND
+            );
+        }
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(
+                    ErrorCode.NOT_LISTING_OWNER
             );
         }
         if (listing.isAdminHidden()) {

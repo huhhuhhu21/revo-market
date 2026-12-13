@@ -64,7 +64,9 @@ public class ListingTransactionEffectService {
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
 
-        // 1. Kết thúc tất cả yêu cầu mua đang PENDING.
+        // 1. Chốt các yêu cầu PENDING đã quá hạn về EXPIRED trước, sau đó kết thúc phần còn hiệu lực.
+        requestRepository.expirePendingForListing(listingId, now);
+
         List<Object[]> pending =
                 requestRepository.findPendingForModeration(
                         listingId
@@ -121,6 +123,8 @@ public class ListingTransactionEffectService {
 
                 boolean wasPendingPayment =
                         order.getStatus() == OrderStatus.PENDING_PAYMENT;
+                boolean refundedOnline =
+                        order.getCodStatus() == com.revo.backend.order.entity.CodStatus.HELD;
 
                 // Chưa tiếp nhận: hủy ngay (đơn ONLINE đã HELD sẽ tự chuyển REFUNDED).
                 order.cancelBeforePickup(
@@ -150,6 +154,20 @@ public class ListingTransactionEffectService {
                 if (updated != 1) {
                     throw new IllegalStateException(
                             "Cannot record system cancellation"
+                    );
+                }
+
+                if (refundedOnline) {
+                    orderRepository.appendCodRefundedEvent(
+                            order.getId(),
+                            order.getBuyer().getId(),
+                            order.getCodAmount(),
+                            isoAt,
+                            reason,
+                            now
+                    );
+                    notifications.add(
+                            Notification.onlineOrderRefunded(order.getBuyer(), order.getId())
                     );
                 }
 

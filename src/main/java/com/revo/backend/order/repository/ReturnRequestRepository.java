@@ -80,11 +80,17 @@ public interface ReturnRequestRepository
       AND r.return_deadline IS NOT NULL
       AND r.return_deadline < :now
       AND r.handed_over_at IS NULL
-    ORDER BY r.return_deadline ASC, r.id ASC
+      AND r.id > :afterId
+    ORDER BY r.id ASC
     LIMIT 100
     """, nativeQuery = true)
     List<Long> findExpiredHandoverIds(
-            @Param("now") LocalDateTime now
+            @Param("now") LocalDateTime now,
+            @Param("afterId") Long afterId
     );
+
+    default List<Long> findExpiredHandoverIds(LocalDateTime now) {
+        return findExpiredHandoverIds(now, 0L);
+    }
 
 }

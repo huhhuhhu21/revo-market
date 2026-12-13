@@ -5,6 +5,7 @@ import com.revo.backend.auth.dto.CreateRestrictionRequest;
 import com.revo.backend.auth.dto.ReleaseRestrictionRequest;
 import com.revo.backend.auth.dto.RestrictionResponse;
 import com.revo.backend.auth.service.AdminRestrictionService;
+import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,7 +29,7 @@ public class AdminRestrictionController {
     @PostMapping("/users/{userId}/restrictions")
     public ResponseEntity<RestrictionResponse> restrict(
             @PathVariable String userId,
-            @RequestBody CreateRestrictionRequest request,
+            @Valid @RequestBody CreateRestrictionRequest request,
             @AuthenticationPrincipal Jwt jwt
     ) {
         Long adminId = Long.parseLong(

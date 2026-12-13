@@ -47,44 +47,38 @@ public class CodSettlementJob {
 
         LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getCodSettleMinutes());
 
-        List<Long> orderIds;
-
-        try {
-            orderIds =
-                    orderRepository.findCodSettlementCandidates(
-                            cutoff
-                    );
-
-        } catch (Exception ex) {
-            log.error(
-                    "COD settlement scan failed",
-                    ex
-            );
-            return;
-        }
-
         int settled = 0;
+        long afterId = 0L;
+        final int maxBatches = 20;
 
-        for (Long orderId : orderIds) {
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> orderIds;
             try {
-                if (service.settleIfEligible(orderId)) {
-                    settled++;
-                }
-
+                orderIds = orderRepository.findCodSettlementCandidates(cutoff, afterId);
             } catch (Exception ex) {
-                log.error(
-                        "Cannot settle COD for order {}",
-                        orderId,
-                        ex
-                );
+                log.error("COD settlement scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (orderIds.isEmpty()) {
+                break;
+            }
+            for (Long orderId : orderIds) {
+                afterId = orderId;
+                try {
+                    if (service.settleIfEligible(orderId)) {
+                        settled++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot settle COD for order {}", orderId, ex);
+                }
+            }
+            if (orderIds.size() < 100) {
+                break;
             }
         }
 
         if (settled > 0) {
-            log.info(
-                    "COD settlement: settled {} orders",
-                    settled
-            );
+            log.info("COD settlement: settled {} orders", settled);
         }
     }
 }

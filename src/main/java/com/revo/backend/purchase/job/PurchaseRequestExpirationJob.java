@@ -44,51 +44,38 @@ public class PurchaseRequestExpirationJob {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        // 1. Tìm các yêu cầu PENDING quá hạn.
-        List<Long> requestIds;
-
-        try {
-            requestIds =
-                    requestRepository
-                            .findExpiredPendingRequestIds(now);
-
-        } catch (Exception ex) {
-            log.error(
-                    "Purchase request expiration scan failed",
-                    ex
-            );
-            return;
-        }
-
         int expired = 0;
+        long afterId = 0L;
+        final int maxBatches = 20;
 
-        // 2. Xử lý mỗi yêu cầu trong
-        // một transaction riêng.
-        for (Long requestId : requestIds) {
-
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> requestIds;
             try {
-                if (service.expireIfNeeded(requestId)) {
-                    expired++;
-                }
-
+                requestIds = requestRepository.findExpiredPendingRequestIds(now, afterId);
             } catch (Exception ex) {
-                // Một yêu cầu lỗi không khiến
-                // cả lượt quét phải dừng.
-                log.error(
-                        "Cannot expire purchase request {}",
-                        requestId,
-                        ex
-                );
+                log.error("Purchase request expiration scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (requestIds.isEmpty()) {
+                break;
+            }
+            for (Long requestId : requestIds) {
+                afterId = requestId;
+                try {
+                    if (service.expireIfNeeded(requestId)) {
+                        expired++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot expire purchase request {}", requestId, ex);
+                }
+            }
+            if (requestIds.size() < 100) {
+                break;
             }
         }
 
-        // 3. Ghi log khi có thay đổi.
         if (expired > 0) {
-            log.info(
-                    "Purchase request expiration: "
-                            + "{} requests expired",
-                    expired
-            );
+            log.info("Purchase request expiration: {} requests expired", expired);
         }
     }
 }

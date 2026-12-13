@@ -22,13 +22,20 @@ public class OrderTimeoutConfig {
             @Value("${app.timeout.cod-settle-minutes:4320}") long codSettleMinutes,
             @Value("${app.timeout.payment-minutes:15}") long paymentMinutes
     ) {
-        this.purchaseRequestMinutes = purchaseRequestMinutes;
-        this.pickupDeadlineMinutes = pickupDeadlineMinutes;
-        this.returnWindowMinutes = returnWindowMinutes;
-        this.returnHandoverMinutes = returnHandoverMinutes;
-        this.autoCompleteMinutes = autoCompleteMinutes;
-        this.codSettleMinutes = codSettleMinutes;
-        this.paymentMinutes = paymentMinutes;
+        this.purchaseRequestMinutes = requirePositive(purchaseRequestMinutes, "app.timeout.purchase-request-minutes");
+        this.pickupDeadlineMinutes = requirePositive(pickupDeadlineMinutes, "app.timeout.pickup-deadline-minutes");
+        this.returnWindowMinutes = requirePositive(returnWindowMinutes, "app.timeout.return-window-minutes");
+        this.returnHandoverMinutes = requirePositive(returnHandoverMinutes, "app.timeout.return-handover-minutes");
+        this.autoCompleteMinutes = requirePositive(autoCompleteMinutes, "app.timeout.auto-complete-minutes");
+        this.codSettleMinutes = requirePositive(codSettleMinutes, "app.timeout.cod-settle-minutes");
+        this.paymentMinutes = requirePositive(paymentMinutes, "app.timeout.payment-minutes");
+    }
+
+    private static long requirePositive(long value, String propertyName) {
+        if (value <= 0) {
+            throw new IllegalArgumentException(propertyName + " must be > 0, got: " + value);
+        }
+        return value;
     }
 
     public long getPurchaseRequestMinutes() { return purchaseRequestMinutes; }

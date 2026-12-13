@@ -5,7 +5,7 @@ import jakarta.validation.constraints.*;
 
 public record CreatePurchaseRequestRequest(
         @NotNull @Positive Long listingId,
-        @NotNull @Positive Long offeredPrice,
+        @NotNull @Positive @Max(100_000_000_000L) Long offeredPrice,
         PaymentMethod paymentMethod,
         @Size(max = 2000) String note,
         @NotBlank @Size(max = 120) String recipientName,

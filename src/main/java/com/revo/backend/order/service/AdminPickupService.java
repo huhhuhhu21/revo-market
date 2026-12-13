@@ -18,6 +18,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -48,7 +49,7 @@ public class AdminPickupService {
         this.timeoutConfig = timeoutConfig;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPickupResponse pickupOrder(
             Long adminId,
             String rawOrderId,
@@ -129,7 +130,13 @@ public class AdminPickupService {
             throw new BusinessException(ErrorCode.PICKUP_DEADLINE_EXPIRED);
         }
 
-        // 7. Không tiếp nhận khi người tham gia bị hạn chế.
+        // 7. Không tiếp nhận khi bài đăng đã bị ADMIN ẩn hoặc người tham gia bị hạn chế.
+        if (order.getListing().isAdminHidden()) {
+            throw new BusinessException(
+                    ErrorCode.LISTING_ADMIN_HIDDEN
+            );
+        }
+
         if (order.getBuyer().getStatus() != User.Status.ACTIVE
                 || order.getSeller().getStatus() != User.Status.ACTIVE) {
 

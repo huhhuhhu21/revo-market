@@ -61,8 +61,8 @@ public class AdminOrderService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        // Giới hạn phân trang để tránh truy vấn quá lớn.
-        if (page < 0 || size < 1 || size > 100) {
+        // Giới hạn phân trang và chống tràn offset để tránh truy vấn lỗi/quá lớn.
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(
                     ErrorCode.INVALID_PAGINATION
             );
@@ -131,6 +131,7 @@ public class AdminOrderService {
                             order.getSeller().getId(),
                             order.getStatus(),
                             order.getCodStatus(),
+                            order.getPaymentMethod(),
                             order.getTransactionPrice(),
                             toUtc(order.getPickedUpAt()),
                             toUtc(order.getDeliveredAt()),

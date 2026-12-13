@@ -57,6 +57,7 @@ public class JwtSessionAuthenticationConverter
                 || !session.getExpiresAt().isAfter(
                 LocalDateTime.now(ZoneOffset.UTC)
         )
+                || !user.isEmailVerified()
                 || user.getStatus() == User.Status.PENDING_VERIFICATION) {
 
             throw new BadCredentialsException("Invalid session.");
@@ -76,6 +77,11 @@ public class JwtSessionAuthenticationConverter
             authorities.add(
                     new SimpleGrantedAuthority("ROLE_USER")
             );
+        }
+
+        // Không cấp token authenticated với danh sách quyền rỗng (ví dụ ADMIN không còn ACTIVE)
+        if (authorities.isEmpty()) {
+            throw new BadCredentialsException("Invalid session.");
         }
 
         return new JwtAuthenticationToken(

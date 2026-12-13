@@ -37,6 +37,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -96,12 +97,44 @@ public class ReportService {
             throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
         }
 
-        // 2. Chuẩn hóa nội dung và kiểm tra độ dài
+        // 2. Chuẩn hóa nội dung và kiểm tra nhanh quyền / đầu vào TRƯỚC khi gọi R2 headObject
         String content = normalizeOptionalText(request.content(), MAX_CONTENT_LENGTH);
+        List<String> rawTokens = request.evidenceUploadTokens() == null
+                ? List.of()
+                : request.evidenceUploadTokens();
+        if (rawTokens.size() > MAX_EVIDENCE_IMAGES) {
+            throw new BusinessException(ErrorCode.EVIDENCE_LIMIT_EXCEEDED);
+        }
 
-        // 3. Validate danh sách uploadToken ảnh chứng cứ (0..5 ảnh)
+        if (type == ReportType.USER_REPORT) {
+            // Tài khoản bị hạn chế không được gửi tố cáo USER mới
+            if (reporter.getStatus() != User.Status.ACTIVE) {
+                throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
+            }
+            if (request.orderId() != null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+            if (request.reportedUserId() == null || request.reportedUserId() <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+            if (reporter.getId().equals(request.reportedUserId())) {
+                throw new BusinessException(ErrorCode.CANNOT_REPORT_SELF);
+            }
+            if (content == null && rawTokens.isEmpty()) {
+                throw new BusinessException(ErrorCode.REPORT_EVIDENCE_REQUIRED);
+            }
+        } else {
+            if (content == null) {
+                throw new BusinessException(ErrorCode.COMPLAINT_CONTENT_REQUIRED);
+            }
+            if (request.orderId() == null || request.orderId() <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+        }
+
+        // 3. Chỉ gọi R2 xác thực uploadToken sau khi các kiểm tra nhẹ và phân quyền đã đạt
         List<MediaService.ReportEvidenceTicket> tickets =
-                validateEvidenceTokens(request.evidenceUploadTokens(), currentUserId);
+                validateEvidenceTokens(rawTokens, currentUserId);
         List<String> evidenceKeys = tickets.stream()
                 .map(MediaService.ReportEvidenceTicket::destinationKey)
                 .toList();
@@ -191,8 +224,9 @@ public class ReportService {
                 .findByIdForUpdate(request.reportedUserId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.REPORTED_USER_NOT_FOUND));
 
-        // Không cho tố cáo tài khoản ADMIN hoặc tài khoản chưa kích hoạt
+        // Không cho tố cáo tài khoản ADMIN hoặc tài khoản chưa xác minh email
         if (reportedUser.getRole() != User.Role.USER
+                || !reportedUser.isEmailVerified()
                 || reportedUser.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(ErrorCode.REPORTED_USER_NOT_FOUND);
         }
@@ -274,7 +308,13 @@ public class ReportService {
             int page,
             int size
     ) {
-        if (page < 0 || size < 1 || size > 100) {
+        User viewer = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (viewer.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
 
@@ -345,7 +385,7 @@ public class ReportService {
     ) {
         requireActiveAdmin(adminId);
 
-        if (page < 0 || size < 1 || size > 100) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
 
@@ -381,7 +421,7 @@ public class ReportService {
     // =========================================================================
     // E05 — POST /api/v1/admin/reports/{reportId}/resolve (ADMIN giải quyết)
     // =========================================================================
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResolveReportResponse resolveReport(
             Long adminId,
             String rawReportId,

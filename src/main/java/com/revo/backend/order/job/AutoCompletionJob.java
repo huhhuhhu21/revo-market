@@ -50,50 +50,39 @@ public class AutoCompletionJob {
 
         LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getAutoCompleteMinutes());
 
-        // 1. Tìm tối đa 100 đơn đủ điều kiện.
-        List<Long> orderIds;
-
-        try {
-            orderIds =
-                    orderRepository.findAutoCompletableOrderIds(
-                            cutoff
-                    );
-
-        } catch (Exception ex) {
-            log.error(
-                    "Auto completion scan failed",
-                    ex
-            );
-            return;
-        }
-
         int completed = 0;
+        long afterId = 0L;
+        final int maxBatches = 20;
 
-        // 2. Mỗi đơn trong một transaction riêng.
-        for (Long orderId : orderIds) {
-
+        // Trượt keyset cursor theo id để bản ghi lỗi (poison-pill) không làm tắc các lô phía sau.
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> orderIds;
             try {
-                if (service.completeIfEligible(orderId)) {
-                    completed++;
-                }
-
+                orderIds = orderRepository.findAutoCompletableOrderIds(cutoff, afterId);
             } catch (Exception ex) {
-                // Một đơn lỗi không làm dừng
-                // toàn bộ lượt quét.
-                log.error(
-                        "Cannot auto complete order {}",
-                        orderId,
-                        ex
-                );
+                log.error("Auto completion scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (orderIds.isEmpty()) {
+                break;
+            }
+            for (Long orderId : orderIds) {
+                afterId = orderId;
+                try {
+                    if (service.completeIfEligible(orderId)) {
+                        completed++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot auto complete order {}", orderId, ex);
+                }
+            }
+            if (orderIds.size() < 100) {
+                break;
             }
         }
 
-        // 3. Ghi log nếu có đơn đã hoàn thành.
         if (completed > 0) {
-            log.info(
-                    "Auto completion: completed {} orders",
-                    completed
-            );
+            log.info("Auto completion: completed {} orders", completed);
         }
     }
 }

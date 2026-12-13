@@ -148,11 +148,6 @@ public enum ErrorCode {
         "Hình ảnh vượt quá dung lượng cho phép."
     ),
 
-    UNSUPPORTED_IMAGE_TYPE(
-            HttpStatus.UNSUPPORTED_MEDIA_TYPE,
-        "Định dạng hình ảnh không được hỗ trợ."
-    ),
-
     MEDIA_STORAGE_UNAVAILABLE(
             HttpStatus.SERVICE_UNAVAILABLE,
         "Không thể lưu hình ảnh. Vui lòng thử lại."
@@ -454,6 +449,11 @@ public enum ErrorCode {
             "Thời điểm bàn giao thực tế vượt quá hạn cho phép."
     ),
 
+    RETURN_HANDOVER_TIME_INVALID(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Thời điểm bàn giao hàng trả không hợp lệ."
+    ),
+
     COD_NOT_HELD(
             HttpStatus.CONFLICT,
             "COD không ở trạng thái đang giữ."
@@ -601,9 +601,6 @@ public enum ErrorCode {
             "Trạng thái tài khoản không khớp "
                     + "với lịch sử hạn chế đang hiệu lực."
     ),
-    INVALID_PAYMENT_METHOD(
-            HttpStatus.BAD_REQUEST,
-            "Phương thức thanh toán không hợp lệ."),
 
     ONLY_BUYER_CAN_PAY(
             HttpStatus.FORBIDDEN,
@@ -770,7 +767,7 @@ public enum ErrorCode {
             "clientMessageId đã được sử dụng cho một tin nhắn khác."
     ),
     SELF_CHAT_NOT_ALLOWED(
-            HttpStatus.UNPROCESSABLE_CONTENT,
+            HttpStatus.FORBIDDEN,
             "Bạn không thể nhắn tin cho chính mình."
     ),
     MESSAGE_EMPTY(
@@ -797,6 +794,27 @@ public enum ErrorCode {
     NOTIFICATION_NOT_FOUND(
             HttpStatus.NOT_FOUND,
             "Không tìm thấy thông báo."
+    ),
+
+    METHOD_NOT_ALLOWED(
+            HttpStatus.METHOD_NOT_ALLOWED,
+            "Phương thức HTTP không được hỗ trợ cho đường dẫn này."
+    ),
+    UNSUPPORTED_MEDIA_TYPE(
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+            "Định dạng nội dung yêu cầu không được hỗ trợ."
+    ),
+    RESOURCE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy đường dẫn hoặc tài nguyên yêu cầu."
+    ),
+    DATA_CONFLICT(
+            HttpStatus.CONFLICT,
+            "Dữ liệu bị xung đột hoặc vi phạm ràng buộc hệ thống."
+    ),
+    INTERNAL_SERVER_ERROR(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau."
     );
 
 

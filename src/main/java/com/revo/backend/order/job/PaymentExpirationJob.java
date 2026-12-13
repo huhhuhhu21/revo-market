@@ -36,34 +36,38 @@ public class PaymentExpirationJob {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
 
-        List<Long> orderIds;
-        try {
-            orderIds = orderRepository.findExpiredPaymentOrderIds(now);
-        } catch (Exception ex) {
-            log.error("Payment expiration scan failed", ex);
-            return;
-        }
-
         int canceled = 0;
-        for (Long orderId : orderIds) {
+        long afterId = 0L;
+        final int maxBatches = 20;
+
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> orderIds;
             try {
-                if (service.cancelIfExpired(orderId)) {
-                    canceled++;
-                }
+                orderIds = orderRepository.findExpiredPaymentOrderIds(now, afterId);
             } catch (Exception ex) {
-                log.error(
-                        "Cannot auto cancel unpaid order {}",
-                        orderId,
-                        ex
-                );
+                log.error("Payment expiration scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (orderIds.isEmpty()) {
+                break;
+            }
+            for (Long orderId : orderIds) {
+                afterId = orderId;
+                try {
+                    if (service.cancelIfExpired(orderId)) {
+                        canceled++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot auto cancel unpaid order {}", orderId, ex);
+                }
+            }
+            if (orderIds.size() < 100) {
+                break;
             }
         }
 
         if (canceled > 0) {
-            log.info(
-                    "Payment expiration: auto canceled {} orders",
-                    canceled
-            );
+            log.info("Payment expiration: auto canceled {} orders", canceled);
         }
     }
 }

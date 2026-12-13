@@ -264,11 +264,15 @@ public class Order {
 
     public void cancelBeforePickup(User actor, String reason, LocalDateTime now) {
         boolean validPendingPayment = status == OrderStatus.PENDING_PAYMENT
-                && codStatus == CodStatus.NOT_COLLECTED;
+                && paymentMethod == PaymentMethod.ONLINE
+                && codStatus == CodStatus.NOT_COLLECTED
+                && codCollectedAt == null;
         boolean validPendingPickup = status == OrderStatus.PENDING_PICKUP
                 && pickedUpAt == null
-                && (codStatus == CodStatus.NOT_COLLECTED || codStatus == CodStatus.HELD);
-        if (!validPendingPayment && !validPendingPickup) {
+                && ((paymentMethod == PaymentMethod.COD && codStatus == CodStatus.NOT_COLLECTED && codCollectedAt == null)
+                || (paymentMethod == PaymentMethod.ONLINE && codStatus == CodStatus.HELD && codCollectedAt != null));
+        if (canceledAt != null || codSettledAt != null || codRefundedAt != null
+                || (!validPendingPayment && !validPendingPickup)) {
             throw new IllegalStateException("Order cannot be canceled before pickup");
         }
         this.status = OrderStatus.CANCELED;

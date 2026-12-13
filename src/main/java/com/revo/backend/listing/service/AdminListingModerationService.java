@@ -29,14 +29,17 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -86,7 +89,7 @@ public class AdminListingModerationService {
     ) {
         requireActiveAdmin(adminId);
 
-        if (page < 0 || size < 1 || size > 100) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
 
@@ -132,14 +135,17 @@ public class AdminListingModerationService {
             );
         }
 
-        // Nạp ảnh bìa theo lô cho cả trang để tránh N+1
-        Map<Long, String> thumbnails = imageRepository.findCoverImages(listingIds)
-                .stream()
-                .collect(Collectors.toMap(
-                        ListingImage::getListingId,
-                        img -> mediaService.presignImageUrl(img.getImageUrl()),
-                        (first, ignored) -> first
-                ));
+        // Nạp ảnh bìa theo lô cho cả trang, dùng HashMap bỏ qua URL null để tránh NPE
+        Map<Long, String> thumbnails = new HashMap<>();
+        for (ListingImage img : imageRepository.findCoverImages(listingIds)) {
+            if (thumbnails.containsKey(img.getListingId())) {
+                continue;
+            }
+            String url = mediaService.presignImageUrl(img.getImageUrl());
+            if (url != null) {
+                thumbnails.put(img.getListingId(), url);
+            }
+        }
 
         // Nạp bản ghi kiểm duyệt mới nhất theo lô cho cả trang (không tải cả lịch sử)
         Map<Long, ListingModeration> latestModerations =
@@ -185,15 +191,21 @@ public class AdminListingModerationService {
                 .findById(listingId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
 
-        // Lấy toàn bộ ảnh hiện hành của bài và tạo presigned URL ngắn hạn
+        // Lấy toàn bộ ảnh hiện hành của bài, lọc bỏ ảnh có presigned URL null
         List<ListingDetailResponse.ImageInfo> images =
                 imageRepository.findByListing_IdOrderBySortOrderAsc(listingId)
                         .stream()
-                        .map(img -> new ListingDetailResponse.ImageInfo(
-                                img.getId(),
-                                mediaService.presignImageUrl(img.getImageUrl()),
-                                img.getSortOrder()
-                        ))
+                        .map(img -> {
+                            String presignedUrl = mediaService.presignImageUrl(img.getImageUrl());
+                            return presignedUrl == null
+                                    ? null
+                                    : new ListingDetailResponse.ImageInfo(
+                                            img.getId(),
+                                            presignedUrl,
+                                            img.getSortOrder()
+                                    );
+                        })
+                        .filter(Objects::nonNull)
                         .toList();
 
         // Lấy toàn bộ lịch sử ẩn / gỡ ẩn theo thứ tự mới nhất trước
@@ -247,7 +259,7 @@ public class AdminListingModerationService {
     // =========================================================================
     // E11 — POST /api/v1/admin/listings/{listingId}/hide (Đã có sẵn)
     // =========================================================================
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminHideListingResponse hide(
             Long adminId,
             String rawListingId,
@@ -262,17 +274,22 @@ public class AdminListingModerationService {
             );
         }
         String reason = request.reason().trim();
+        if (reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
         User admin = requireActiveAdmin(adminId);
+
+        List<OrderStatus> moderationStatuses = List.of(
+                OrderStatus.PENDING_PICKUP,
+                OrderStatus.IN_TRANSIT,
+                OrderStatus.DELIVERED,
+                OrderStatus.PENDING_PAYMENT
+        );
 
         List<Long> orderIds =
                 orderRepository.findModerationOrderIds(
                         listingId,
-                        List.of(
-                                OrderStatus.PENDING_PICKUP,
-                                OrderStatus.IN_TRANSIT,
-                                OrderStatus.DELIVERED,
-                                OrderStatus.PENDING_PAYMENT
-                        )
+                        moderationStatuses
                 );
         if (orderIds.size() > 1) {
             throw new BusinessException(
@@ -298,6 +315,27 @@ public class AdminListingModerationService {
                     ErrorCode.LISTING_ALREADY_DELETED
             );
         }
+
+        // Chống TOCTOU dưới READ_COMMITTED: truy vấn lại đơn đang mở sau khi đã khóa listing
+        // để phát hiện đơn mới vừa được tạo hoặc đơn cũ bị hủy và thay bằng đơn mới.
+        List<Long> latestOrderIds =
+                orderRepository.findModerationOrderIds(
+                        listingId,
+                        moderationStatuses
+                );
+        if (latestOrderIds.size() > 1) {
+            throw new BusinessException(
+                    ErrorCode.MODERATION_CONCURRENT_CHANGE
+            );
+        }
+        Long lockedOrderId = order == null ? null : order.getId();
+        Long latestOrderId = latestOrderIds.isEmpty() ? null : latestOrderIds.get(0);
+        if (!Objects.equals(lockedOrderId, latestOrderId)) {
+            throw new BusinessException(
+                    ErrorCode.MODERATION_CONCURRENT_CHANGE
+            );
+        }
+
         if (order == null
                 && listing.getStatus()
                 == ListingStatus.IN_TRANSACTION) {
@@ -315,11 +353,14 @@ public class AdminListingModerationService {
                     ));
             if ("HIDE".equals(previous.getAction())
                     && reason.equals(previous.getReason())) {
+                boolean returnShippingPending = order != null
+                        && order.getStatus() == OrderStatus.IN_TRANSIT
+                        && !orderRepository.findCancellationRequests(order.getId()).isEmpty();
                 return buildHideResponse(
                         listing,
                         previous,
                         new ListingTransactionEffectService.Effects(
-                                0, false, false
+                                0, false, returnShippingPending
                         )
                 );
             }
@@ -371,7 +412,7 @@ public class AdminListingModerationService {
     // =========================================================================
     // E12 — POST /api/v1/admin/listings/{listingId}/unhide (Gỡ ẩn vi phạm)
     // =========================================================================
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminUnhideListingResponse unhide(
             Long adminId,
             String rawListingId,
@@ -387,6 +428,9 @@ public class AdminListingModerationService {
             );
         }
         String reason = request.reason().trim();
+        if (reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
         User admin = requireActiveAdmin(adminId);
 
         // 1. Khóa bài đăng trước khi kiểm tra cờ kiểm duyệt

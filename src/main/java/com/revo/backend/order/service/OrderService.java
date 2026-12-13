@@ -1,12 +1,14 @@
 package com.revo.backend.order.service;
 
 import com.revo.backend.auth.entity.User;
+import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.order.dto.OrderCardResponse;
+import com.revo.backend.order.dto.OrderPageResponse;
 import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.CodStatus;
@@ -15,6 +17,8 @@ import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,13 +48,14 @@ import java.util.Objects;
 @Service
 public class OrderService {
 
+    private static final int MAX_PAGE_SIZE = 50;
+
     private final OrderRepository orderRepository;
-
-
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
     private final OrderTimeoutConfig timeoutConfig;
     private final PaymentTransactionRepository txRepository;
+    private final UserRepository userRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -60,13 +65,15 @@ public class OrderService {
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
             OrderTimeoutConfig timeoutConfig,
-            PaymentTransactionRepository txRepository
+            PaymentTransactionRepository txRepository,
+            UserRepository userRepository
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.timeoutConfig = timeoutConfig;
         this.txRepository = txRepository;
+        this.userRepository = userRepository;
     }
 
 
@@ -76,35 +83,57 @@ public class OrderService {
     ) {}
 
     @Transactional(readOnly = true)
-    public List<OrderCardResponse> getOrders(
+    public OrderPageResponse getOrders(
             Long currentUserId,
             String role,
-            String status
+            String status,
+            int page,
+            int size
     ) {
-        // 1. Kiểm tra bộ lọc.
+        // 1. Chỉ tài khoản USER được dùng API danh sách đơn cá nhân (chặn ADMIN trả 403).
+        User viewer = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (viewer.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        // 2. Kiểm tra phân trang (tối đa 50 phần tử/trang và chống tràn page * size).
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.INVALID_PAGINATION);
+        }
+
+        // 2. Kiểm tra bộ lọc.
         String normalizedRole = normalizeRole(role);
         List<OrderStatus> statuses = resolveStatuses(status);
 
-        // 2. Chỉ lấy đơn của người đang đăng nhập.
-        List<Order> orders = orderRepository.findVisibleOrders(
+        // 3. Phân trang đơn của người đang đăng nhập trực tiếp tại DB.
+        Page<Order> orderPage = orderRepository.findVisibleOrdersPage(
                 currentUserId,
                 normalizedRole,
-                statuses
+                statuses,
+                PageRequest.of(page, size)
         );
 
+        List<Order> orders = orderPage.getContent();
         if (orders.isEmpty()) {
-            return List.of();
+            return new OrderPageResponse(
+                    List.of(),
+                    orderPage.getNumber(),
+                    orderPage.getSize(),
+                    orderPage.getTotalElements(),
+                    orderPage.hasNext()
+            );
         }
 
-        // 3. Kiểm tra các điều kiện thao tác.
+        // 4. Kiểm tra các điều kiện thao tác.
         Map<Long, OrderUiConditions> conditions =
                 loadUiConditions(orders);
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        List<OrderCardResponse> result = new ArrayList<>();
+        List<OrderCardResponse> result = new ArrayList<>(orders.size());
 
-        // 4. Chuyển Entity sang DTO.
+        // 5. Chuyển Entity sang DTO.
         for (Order order : orders) {
 
             boolean isBuyer = order.getBuyer()
@@ -153,7 +182,7 @@ public class OrderService {
             result.add(
                     new OrderCardResponse(
                             order.getId(),
-                            buildListingRef(order, isBuyer),
+                            buildListingRef(order, isBuyer, false),
                             roleInOrder,
                             order.getTransactionPrice(),
                             order.getPaymentMethod(),
@@ -168,7 +197,13 @@ public class OrderService {
             );
         }
 
-        return result;
+        return new OrderPageResponse(
+                result,
+                orderPage.getNumber(),
+                orderPage.getSize(),
+                orderPage.getTotalElements(),
+                orderPage.hasNext()
+        );
     }
 
     private String normalizeRole(String role) {
@@ -278,19 +313,24 @@ public class OrderService {
         return "1".equals(String.valueOf(value));
     }
 
+    /**
+     * Đồng bộ chính xác quy tắc detailAccessible theo B03 (ListingService.getDetail):
+     * - Chủ bài hoặc ADMIN ACTIVE: xem được nếu bài chưa bị xóa.
+     * - Người mua: bài chưa xóa, không bị ADMIN ẩn, và (công khai khi seller ACTIVE + AVAILABLE/SOLD
+     *   HOẶC buyer có đơn thuộc nhóm xem được trên bài IN_TRANSACTION/SOLD).
+     */
     private PurchaseRequestResponse.ListingRef buildListingRef(
             Order order,
-            boolean isBuyer
+            boolean isBuyer,
+            boolean isAdmin
     ) {
         ProductListing listing = order.getListing();
 
         boolean detailAccessible;
 
-        if (!isBuyer) {
-            // Chủ bài được xem bài của mình,trừ khi bài đã xóa
+        if (!isBuyer || isAdmin) {
             detailAccessible = !listing.isDeleted();
         } else {
-
             User seller = order.getSeller();
 
             boolean publiclyAccessible =
@@ -300,25 +340,24 @@ public class OrderService {
                                     || listing.getStatus() == ListingStatus.SOLD
                     );
 
-            // Buyer của đơn được xem bài đang giao dịch
-            // liên quan đến chính mình.
+            boolean viewableOrder =
+                    order.getStatus() == OrderStatus.PENDING_PAYMENT
+                            || order.getStatus() == OrderStatus.PENDING_PICKUP
+                            || order.getStatus() == OrderStatus.IN_TRANSIT
+                            || order.getStatus() == OrderStatus.DELIVERED
+                            || order.getStatus() == OrderStatus.COMPLETED;
+
             boolean transactionAccessible =
-                    listing.getStatus() == ListingStatus.IN_TRANSACTION
+                    viewableOrder
                             && (
-                            order.getStatus() == OrderStatus.PENDING_PAYMENT
-                                    || order.getStatus() == OrderStatus.PENDING_PICKUP
-                                    || order.getStatus() == OrderStatus.IN_TRANSIT
-                                    || order.getStatus() == OrderStatus.DELIVERED
+                            listing.getStatus() == ListingStatus.IN_TRANSACTION
+                                    || listing.getStatus() == ListingStatus.SOLD
                     );
 
             detailAccessible =
                     !listing.isDeleted()
                             && !listing.isAdminHidden()
-                            && listing.getHiddenReasonType() == null
-                            && (
-                            publiclyAccessible
-                                    || transactionAccessible
-                    );
+                            && (publiclyAccessible || transactionAccessible);
         }
 
         return new PurchaseRequestResponse.ListingRef(
@@ -336,16 +375,22 @@ public class OrderService {
         // 1. Kiểm tra ID.
         Long orderId = parseOrderId(rawOrderId);
 
-        // 2. Chỉ lấy đơn của buyer hoặc seller.
-        Order order = orderRepository.findVisibleOrderDetail(
-                orderId,
-                currentUserId
-        ).orElseThrow(() -> new BusinessException(
-                ErrorCode.ORDER_NOT_FOUND
-        ));
+        // 2. Cho phép Buyer, Seller của đơn hoặc ADMIN ACTIVE đọc chi tiết đơn (C09).
+        boolean isAdmin = userRepository.findById(currentUserId)
+                .map(u -> u.getRole() == User.Role.ADMIN && u.getStatus() == User.Status.ACTIVE)
+                .orElse(false);
 
-        boolean isBuyer = order.getBuyer()
+        Order order = (isAdmin
+                ? orderRepository.findOrderDetailById(orderId)
+                : orderRepository.findVisibleOrderDetail(orderId, currentUserId))
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.ORDER_NOT_FOUND
+                ));
+
+        boolean isBuyer = !isAdmin && order.getBuyer()
                 .getId().equals(currentUserId);
+        boolean isParticipant = !isAdmin
+                && (isBuyer || order.getSeller().getId().equals(currentUserId));
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
@@ -391,7 +436,7 @@ public class OrderService {
                         && cancellationRequested
                         && !returnShippingCompleted;
 
-        // 7. Quyền hủy đơn
+        // 7. Quyền thao tác mua/bán (ADMIN luôn có các cờ = false)
         boolean canPay = isBuyer
                 && order.getPaymentMethod() == PaymentMethod.ONLINE
                 && order.getStatus() == OrderStatus.PENDING_PAYMENT
@@ -399,15 +444,17 @@ public class OrderService {
                 && now.isBefore(order.getPaymentExpiresAt());
 
         boolean canCancel = false;
-        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
-            canCancel = order.getPaymentExpiresAt() != null
-                    && !now.isAfter(order.getPaymentExpiresAt());
-        } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
-            canCancel = !now.isAfter(
-                    order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
-            );
-        } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
-            canCancel = isBuyer && !conditions.cancelRequested();
+        if (isParticipant) {
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                canCancel = order.getPaymentExpiresAt() != null
+                        && !now.isAfter(order.getPaymentExpiresAt());
+            } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
+                canCancel = !now.isAfter(
+                        order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes())
+                );
+            } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
+                canCancel = isBuyer && !conditions.cancelRequested();
+            }
         }
 
         // 8. Quyền xác nhận hoàn thành.
@@ -473,7 +520,7 @@ public class OrderService {
         return new OrderDetailResponse(
                 order.getId(),
                 order.getPurchaseRequest().getId(),
-                buildListingRef(order, isBuyer),
+                buildListingRef(order, isBuyer, isAdmin),
                 new PurchaseRequestResponse.Party(
                         order.getBuyer().getId(),
                         order.getBuyer().getFullName()
@@ -702,6 +749,7 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.ORDER_NOT_CANCELLABLE);
             }
 
+            boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
             order.cancelBeforePickup(actor, reason, now);
             listing.releaseAfterCancellation();
 
@@ -713,10 +761,25 @@ public class OrderService {
 
             appendCancelEvent(orderId, "ORDER_CANCELED", actorType, currentUserId, reason, now);
 
+            List<Notification> cancelNotifications = new ArrayList<>();
             User recipient = isBuyer ? order.getSeller() : order.getBuyer();
-            notificationRepository.save(
+            cancelNotifications.add(
                     Notification.orderCancellation(recipient, orderId, false)
             );
+            if (refundedOnline) {
+                orderRepository.appendCodRefundedEvent(
+                        orderId,
+                        order.getBuyer().getId(),
+                        order.getCodAmount(),
+                        now.atOffset(ZoneOffset.UTC).toString(),
+                        reason,
+                        now
+                );
+                cancelNotifications.add(
+                        Notification.onlineOrderRefunded(order.getBuyer(), orderId)
+                );
+            }
+            notificationRepository.saveAll(cancelNotifications);
 
             entityManager.refresh(order);
             return new CancelResult(getOrderDetail(currentUserId, rawOrderId), null);
@@ -754,9 +817,8 @@ public class OrderService {
                 }
 
                 OffsetDateTime requestedAt =
-                        OffsetDateTime.parse(
-                                event[0].toString()
-                        );
+                        OffsetDateTime.parse(event[0].toString())
+                                .withOffsetSameInstant(ZoneOffset.UTC);
 
                 return new CancelResult(
                         null,

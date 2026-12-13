@@ -44,49 +44,38 @@ public class ReturnHandoverExpirationJob {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        // 1. Tìm yêu cầu trả hàng quá hạn.
-        List<Long> returnIds;
-
-        try {
-            returnIds =
-                    returnRepository.findExpiredHandoverIds(
-                            now
-                    );
-
-        } catch (Exception ex) {
-            log.error(
-                    "Return handover expiration scan failed",
-                    ex
-            );
-            return;
-        }
-
         int expired = 0;
+        long afterId = 0L;
+        final int maxBatches = 20;
 
-        // 2. Mỗi yêu cầu xử lý trong transaction riêng.
-        for (Long returnId : returnIds) {
-
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> returnIds;
             try {
-                if (service.expireIfNeeded(returnId)) {
-                    expired++;
-                }
-
+                returnIds = returnRepository.findExpiredHandoverIds(now, afterId);
             } catch (Exception ex) {
-                // Một yêu cầu lỗi không khiến toàn bộ
-                // lượt quét phải dừng.
-                log.error(
-                        "Cannot expire return request {}",
-                        returnId,
-                        ex
-                );
+                log.error("Return handover expiration scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (returnIds.isEmpty()) {
+                break;
+            }
+            for (Long returnId : returnIds) {
+                afterId = returnId;
+                try {
+                    if (service.expireIfNeeded(returnId)) {
+                        expired++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot expire return request {}", returnId, ex);
+                }
+            }
+            if (returnIds.size() < 100) {
+                break;
             }
         }
 
         if (expired > 0) {
-            log.info(
-                    "Return handover expiration: {} requests expired",
-                    expired
-            );
+            log.info("Return handover expiration: {} requests expired", expired);
         }
     }
 }

@@ -61,7 +61,7 @@ public class AdminCategoryService {
     ) {
         requireActiveAdmin(adminId);
 
-        if (page < 0 || size < 1 || size > 100) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(ErrorCode.INVALID_PAGINATION);
         }
 
@@ -224,25 +224,25 @@ public class AdminCategoryService {
 
     private static void validatePatchBody(JsonNode patch) {
         if (patch == null || !patch.isObject()) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST_BODY);
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         if (patch.isEmpty()) {
             throw new BusinessException(ErrorCode.CATEGORY_PATCH_EMPTY);
         }
         for (String field : patch.propertyNames()) {
             if (!ALLOWED_PATCH_FIELDS.contains(field)) {
-                throw new BusinessException(ErrorCode.INVALID_REQUEST_BODY);
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
             }
         }
     }
 
     /**
-     * Chuẩn hóa tên danh mục: chuẩn Unicode NFC, cắt khoảng trắng đầu/cuối
+     * Chuẩn hóa tên danh mục: chuẩn Unicode NFC, cắt khoảng trắng Unicode đầu/cuối
      * và gom nhiều khoảng trắng liên tiếp thành một dấu cách.
      */
     private static String normalizeAndValidateName(String raw) {
         String normalized = Normalizer.normalize(raw, Normalizer.Form.NFC)
-                .trim()
+                .strip()
                 .replaceAll("\\s+", " ");
 
         if (normalized.isEmpty() || normalized.length() > MAX_NAME_LENGTH) {
@@ -252,18 +252,18 @@ public class AdminCategoryService {
     }
 
     private static CategoryStatus parseStatusFilter(String raw) {
-        if (raw == null || raw.isBlank() || raw.trim().equalsIgnoreCase("ALL")) {
+        if (raw == null || raw.isBlank() || raw.strip().equalsIgnoreCase("ALL")) {
             return null;
         }
         try {
-            return CategoryStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+            return CategoryStatus.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_CATEGORY_STATUS_FILTER);
         }
     }
 
     private static CategoryStatus parseTargetStatus(String raw) {
-        String value = raw.trim();
+        String value = raw.strip();
         if ("ACTIVE".equals(value)) {
             return CategoryStatus.ACTIVE;
         }
@@ -277,7 +277,7 @@ public class AdminCategoryService {
         if (rawKeyword == null) {
             return null;
         }
-        String trimmed = rawKeyword.trim();
+        String trimmed = Normalizer.normalize(rawKeyword, Normalizer.Form.NFC).strip();
         if (trimmed.isEmpty()) {
             return null;
         }

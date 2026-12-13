@@ -57,10 +57,10 @@ public class AdminRestrictionListService {
             );
         }
 
-        // 2. Kiểm tra phân trang.
-        if (page < 0 || size < 1 || size > 100) {
+        // 2. Kiểm tra phân trang và chống tràn offset (đồng bộ trả INVALID_PAGINATION).
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(
-                    ErrorCode.INVALID_FILTER
+                    ErrorCode.INVALID_PAGINATION
             );
         }
 

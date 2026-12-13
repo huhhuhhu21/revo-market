@@ -3,6 +3,10 @@ package com.revo.backend.config;
 
 import com.revo.backend.common.security.RestSecurityErrorHandler;
 
+import jakarta.servlet.DispatcherType;
+import java.util.Arrays;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -14,6 +18,9 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import com.revo.backend.auth.security.JwtSessionAuthenticationConverter;
 
 @Configuration
@@ -26,13 +33,38 @@ public class SecurityConfig {
     }
 
     @Bean
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${app.cors.allowed-origin-patterns:*}") String allowedOriginPatterns
+    ) {
+        List<String> origins = Arrays.stream(allowedOriginPatterns.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOriginPatterns(origins.isEmpty() ? List.of("*") : origins);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("*"));
+        config.setExposedHeaders(List.of("X-Request-ID"));
+        config.setAllowCredentials(true);
+        config.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", config);
+        return source;
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             RestSecurityErrorHandler securityErrorHandler,
-            JwtSessionAuthenticationConverter jwtConverter
+            JwtSessionAuthenticationConverter jwtConverter,
+            CorsConfigurationSource corsConfigurationSource,
+            @Value("${app.swagger.enabled:true}") boolean swaggerEnabled
     ) throws Exception {
 
         return http
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -57,6 +89,8 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
+                        // Cho phép forward lỗi nội bộ sang /error mà không bị chặn thành 401
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -90,9 +124,14 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
-                        ).permitAll()
+                        ).access((authentication, context) ->
+                                new org.springframework.security.authorization.AuthorizationDecision(swaggerEnabled)
+                        )
                         .requestMatchers("/api/v1/admin/**")
                         .hasRole("ADMIN")
+                        // Chat C2C chỉ dành cho tài khoản USER, chặn ADMIN ở tầng Security
+                        .requestMatchers("/ws/chat", "/api/v1/conversations/**", "/api/v1/messages")
+                        .hasRole("USER")
                         .anyRequest().authenticated()
                 )
 

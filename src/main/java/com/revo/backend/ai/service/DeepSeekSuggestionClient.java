@@ -47,11 +47,11 @@ public class DeepSeekSuggestionClient {
 
     public DeepSeekSuggestionClient(
             JsonMapper jsonMapper,
-            @Value("${app.ai.deepseek.api-key}") String apiKey,
+            @Value("${app.ai.deepseek.api-key:}") String apiKey,
             @Value("${app.ai.deepseek.model}") String model
     ) {
         this.jsonMapper = jsonMapper;
-        this.apiKey = apiKey;
+        this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model;
 
         this.httpClient = HttpClient.newBuilder()
@@ -59,11 +59,22 @@ public class DeepSeekSuggestionClient {
                 .build();
     }
 
+    /**
+     * Fail-fast 503 trước khi tải ảnh từ R2 nếu chưa cấu hình DEEPSEEK_API_KEY.
+     */
+    public void ensureConfigured() {
+        if (apiKey.isBlank()) {
+            log.warn("DeepSeek API key is not configured");
+            throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+        }
+    }
+
     public RawSuggestion suggest(
             String description,
             List<MediaService.AiImage> images,
             String availableCategories
     ) {
+        ensureConfigured();
         // 1. Chuẩn bị nội dung người dùng gửi cho AI.
         List<Map<String, Object>> content = new ArrayList<>();
 
@@ -286,44 +297,56 @@ public class DeepSeekSuggestionClient {
             JsonNode incompleteDetails =
                     responseRoot.get("incomplete_details");
 
+            String statusLabel = (responseStatus != null && responseStatus.isTextual())
+                    ? responseStatus.stringValue()
+                    : "missing";
+
             log.info(
                     "DeepSeek HTTP=200, status={}, incompleteDetails={}, images={}",
-                    responseStatus == null ? "missing" : responseStatus.stringValue(),
+                    statusLabel,
                     incompleteDetails == null
                             ? "none"
                             : incompleteDetails.toString(),
                     images.size()
             );
 
-            return parseResponse(response.body());
+            return parseResponse(responseRoot);
 
         } catch (HttpTimeoutException ex) {
+            log.warn("DeepSeek request timed out (images={})", images.size(), ex);
             throw new BusinessException(
                     ErrorCode.AI_TIMEOUT
             );
 
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("DeepSeek request interrupted (images={})", images.size(), ex);
 
             throw new BusinessException(
                     ErrorCode.AI_UNAVAILABLE
             );
 
         } catch (IOException | JacksonException ex) {
+            log.warn("DeepSeek request/parse failed (images={})", images.size(), ex);
             throw new BusinessException(
                     ErrorCode.AI_UNAVAILABLE
             );
         }
     }
 
-    private RawSuggestion parseResponse(String responseBody) {
+    private RawSuggestion parseResponse(JsonNode root) {
 
-        JsonNode root = jsonMapper.readTree(responseBody);
+        if (root == null || !root.isObject()) {
+            log.warn("DeepSeek response root is not a JSON object");
+            throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+        }
 
         JsonNode status = root.get("status");
 
         if (status == null
+                || !status.isTextual()
                 || !"completed".equals(status.stringValue())) {
+            log.warn("DeepSeek response status is not completed");
             throw new BusinessException(
                     ErrorCode.AI_UNAVAILABLE
             );
@@ -332,6 +355,7 @@ public class DeepSeekSuggestionClient {
         JsonNode output = root.get("output");
 
         if (output == null || !output.isArray()) {
+            log.warn("DeepSeek response output is missing or not an array");
             throw new BusinessException(
                     ErrorCode.AI_UNAVAILABLE
             );
@@ -353,17 +377,19 @@ public class DeepSeekSuggestionClient {
                 JsonNode text = part.get("text");
 
                 if (type == null
-                        || !"output_text".equals(
-                        type.stringValue()
-                )
+                        || !type.isTextual()
+                        || !"output_text".equals(type.stringValue())
                         || text == null
                         || !text.isTextual()) {
                     continue;
                 }
 
-                JsonNode result = jsonMapper.readTree(
-                        text.stringValue()
-                );
+                String cleanedJson = stripMarkdownCodeFence(text.stringValue());
+                JsonNode result = jsonMapper.readTree(cleanedJson);
+                if (result == null || !result.isObject()) {
+                    log.warn("DeepSeek output_text did not parse to a JSON object");
+                    throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+                }
 
                 JsonNode titleNode = result.get("title");
                 JsonNode categoryNode =
@@ -449,5 +475,28 @@ public class DeepSeekSuggestionClient {
         throw new BusinessException(
                 ErrorCode.AI_UNAVAILABLE
         );
+    }
+
+    /**
+     * Bóc markdown code fence (```json ... ``` hoặc ``` ... ```) nếu model bọc quanh JSON.
+     */
+    private static String stripMarkdownCodeFence(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("```")) {
+            return trimmed;
+        }
+        int firstNewline = trimmed.indexOf('\n');
+        if (firstNewline < 0) {
+            return trimmed;
+        }
+        String body = trimmed.substring(firstNewline + 1);
+        int closingFence = body.lastIndexOf("```");
+        if (closingFence >= 0) {
+            body = body.substring(0, closingFence);
+        }
+        return body.trim();
     }
 }

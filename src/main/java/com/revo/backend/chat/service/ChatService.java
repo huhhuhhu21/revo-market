@@ -27,6 +27,7 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -42,6 +43,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -51,6 +54,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @Service
 public class ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
     private static final int DEFAULT_CONVERSATION_LIMIT = 20;
     private static final int MAX_CONVERSATION_LIMIT = 50;
@@ -252,9 +257,10 @@ public class ChatService {
             Collections.reverse(sliced);
         }
 
-        Map<Long, String> listingThumbnails = loadListingThumbnails(sliced);
+        Set<Long> viewableBuyerListingIds = loadViewableBuyerListingIds(sliced, currentUserId);
+        Map<Long, String> listingThumbnails = loadListingThumbnails(sliced, currentUserId, viewableBuyerListingIds);
         List<ChatMessageResponse> items = sliced.stream()
-                .map(m -> toMessageResponse(m, currentUserId, listingThumbnails))
+                .map(m -> toMessageResponse(m, currentUserId, listingThumbnails, viewableBuyerListingIds))
                 .toList();
 
         Long nextBeforeId = (!isAfterMode && hasMore && !items.isEmpty())
@@ -331,26 +337,33 @@ public class ChatService {
                     imageTokens,
                     listingId
             );
-            Map<Long, String> thumbnails = loadListingThumbnails(List.of(existing));
+            Set<Long> viewableBuyerListingIds = loadViewableBuyerListingIds(List.of(existing), senderId);
+            Map<Long, String> thumbnails = loadListingThumbnails(List.of(existing), senderId, viewableBuyerListingIds);
             return new SendResult(
                     new SendMessageResponse(
                             existing.getConversation().getId(),
-                            toMessageResponse(existing, senderId, thumbnails)
+                            toMessageResponse(existing, senderId, thumbnails, viewableBuyerListingIds)
                     ),
                     false
             );
         }
 
-        // 3. Xác định recipientId nếu client truyền conversationId
+        // 3. Xác định recipientId bằng projection scalar nếu truyền conversationId
+        //    (tránh nạp sẵn entity User vào L1 cache trước khi khóa FOR UPDATE).
         Long recipientId;
         if (hasConversation) {
-            Conversation conv = conversationRepository
-                    .findDetailById(request.conversationId())
+            ConversationRepository.ParticipantIds participants = conversationRepository
+                    .findParticipantIdsById(request.conversationId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.CONVERSATION_NOT_FOUND));
-            if (!conv.hasParticipant(senderId)) {
+            Long u1 = participants.getUser1Id();
+            Long u2 = participants.getUser2Id();
+            if (senderId.equals(u1)) {
+                recipientId = u2;
+            } else if (senderId.equals(u2)) {
+                recipientId = u1;
+            } else {
                 throw new BusinessException(ErrorCode.CONVERSATION_NOT_FOUND);
             }
-            recipientId = conv.getOtherUser(senderId).getId();
         } else {
             recipientId = request.recipientId();
             if (senderId.equals(recipientId)) {
@@ -365,6 +378,32 @@ public class ChatService {
 
         User firstUser = userRepository.findByIdForUpdate(firstUserId).orElse(null);
         User secondUser = userRepository.findByIdForUpdate(secondUserId).orElse(null);
+
+        // 4b. Re-check idempotency với khóa PESSIMISTIC_READ (current read) ngay sau khi lấy khóa cặp User
+        //     và TRƯỚC khi kiểm tra hạn chế / headObject R2 để xử lý chuẩn retry song song cùng clientMessageId.
+        Message concurrentExisting = messageRepository
+                .findBySender_IdAndClientMessageIdForUpdate(senderId, clientMessageId)
+                .orElse(null);
+        if (concurrentExisting != null) {
+            verifyRetryMatchesExisting(
+                    concurrentExisting,
+                    senderId,
+                    request.recipientId(),
+                    request.conversationId(),
+                    textContent,
+                    imageTokens,
+                    listingId
+            );
+            Set<Long> viewableBuyerListingIds = loadViewableBuyerListingIds(List.of(concurrentExisting), senderId);
+            Map<Long, String> thumbnails = loadListingThumbnails(List.of(concurrentExisting), senderId, viewableBuyerListingIds);
+            return new SendResult(
+                    new SendMessageResponse(
+                            concurrentExisting.getConversation().getId(),
+                            toMessageResponse(concurrentExisting, senderId, thumbnails, viewableBuyerListingIds)
+                    ),
+                    false
+            );
+        }
 
         User sender = senderId.equals(firstUserId) ? firstUser : secondUser;
         User recipient = recipientId.equals(firstUserId) ? firstUser : secondUser;
@@ -399,6 +438,13 @@ public class ChatService {
             sharedListing = listingRepository.findById(listingId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
             if (sharedListing.isDeleted()) {
+                throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+            }
+            // Không làm lộ sự tồn tại bài bị ẩn của người khác qua mã 422
+            boolean isOwner = sharedListing.getSeller().getId().equals(senderId);
+            if (!isOwner && (sharedListing.isAdminHidden()
+                    || sharedListing.getStatus() == ListingStatus.HIDDEN
+                    || sharedListing.getSeller().getStatus() != User.Status.ACTIVE)) {
                 throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
             }
             if (!isListingShareable(sharedListing)) {
@@ -451,9 +497,10 @@ public class ChatService {
         }
 
         // 10. Đăng ký đẩy sự kiện WebSocket CHỈ SAU KHI TRANSACTION COMMIT
+        //     Dùng ISO_OFFSET_DATE_TIME để luôn giữ đầy đủ phần giây (:00) khớp REST JSON.
         Long convId = conversation.getId();
         Long msgId = message.getId();
-        String sentAtIso = utc(message.getSentAt()).toString();
+        String sentAtIso = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(utc(message.getSentAt()));
         List<Long> participants = List.of(senderId, recipientId);
 
         publishAfterCommit(() -> {
@@ -471,11 +518,12 @@ public class ChatService {
             webSocketHandler.sendEventToUsers(participants, convEvent);
         });
 
-        Map<Long, String> thumbnails = loadListingThumbnails(List.of(message));
+        Set<Long> viewableBuyerListingIds = loadViewableBuyerListingIds(List.of(message), senderId);
+        Map<Long, String> thumbnails = loadListingThumbnails(List.of(message), senderId, viewableBuyerListingIds);
         return new SendResult(
                 new SendMessageResponse(
                         convId,
-                        toMessageResponse(message, senderId, thumbnails)
+                        toMessageResponse(message, senderId, thumbnails, viewableBuyerListingIds)
                 ),
                 true
         );
@@ -526,7 +574,7 @@ public class ChatService {
         // Chỉ đẩy sự kiện message.seen nếu thực sự có ít nhất 1 tin chuyển từ SENT -> SEEN
         if (newlyMarked > 0) {
             Long otherUserId = conversation.getOtherUser(currentUserId).getId();
-            String seenAtIso = utc(now).toString();
+            String seenAtIso = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(utc(now));
             List<Long> recipients = List.of(otherUserId, currentUserId);
 
             publishAfterCommit(() -> {
@@ -652,11 +700,49 @@ public class ChatService {
     }
 
     /**
-     * Khả năng mở thẻ sản phẩm khi đọc lại lịch sử tin nhắn theo quyền người xem hiện tại.
+     * Truy vấn lô các listingId mà viewerId có đơn xem được theo quy tắc B03 (tránh N+1).
+     * Chỉ truy vấn các bài chưa xóa, không phải chủ bài, không bị ADMIN ẩn, không công khai sẵn
+     * và đang ở trạng thái IN_TRANSACTION hoặc SOLD.
+     */
+    private Set<Long> loadViewableBuyerListingIds(
+            Collection<Message> messages,
+            Long viewerId
+    ) {
+        Set<Long> candidateIds = new HashSet<>();
+        for (Message message : messages) {
+            ProductListing listing = message.getListing();
+            if (listing == null || listing.isDeleted() || listing.isAdminHidden()) {
+                continue;
+            }
+            if (listing.getSeller().getId().equals(viewerId)) {
+                continue;
+            }
+            boolean publicVisible = listing.getSeller().getStatus() == User.Status.ACTIVE
+                    && (listing.getStatus() == ListingStatus.AVAILABLE
+                    || listing.getStatus() == ListingStatus.SOLD);
+            if (publicVisible) {
+                continue;
+            }
+            if (listing.getStatus() == ListingStatus.IN_TRANSACTION
+                    || listing.getStatus() == ListingStatus.SOLD) {
+                candidateIds.add(listing.getId());
+            }
+        }
+        if (candidateIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(
+                listingRepository.findViewableListingIdsForBuyer(candidateIds, viewerId)
+        );
+    }
+
+    /**
+     * Khả năng mở thẻ sản phẩm khi đọc lại lịch sử tin nhắn, đồng bộ hoàn toàn với B03 (ListingService.getDetail).
      */
     private static boolean isListingAccessibleToViewer(
             ProductListing listing,
-            Long viewerId
+            Long viewerId,
+            Set<Long> viewableBuyerListingIds
     ) {
         if (listing.isDeleted()) {
             return false;
@@ -664,35 +750,55 @@ public class ChatService {
         if (listing.getSeller().getId().equals(viewerId)) {
             return true;
         }
-        return !listing.isAdminHidden()
-                && listing.getHiddenReasonType() == null
-                && listing.getSeller().getStatus() == User.Status.ACTIVE
+        if (listing.isAdminHidden()) {
+            return false;
+        }
+        boolean publicVisible = listing.getSeller().getStatus() == User.Status.ACTIVE
                 && (listing.getStatus() == ListingStatus.AVAILABLE
                 || listing.getStatus() == ListingStatus.SOLD);
+        if (publicVisible) {
+            return true;
+        }
+        boolean viewableOrderStatus = listing.getStatus() == ListingStatus.IN_TRANSACTION
+                || listing.getStatus() == ListingStatus.SOLD;
+        return viewableOrderStatus && viewableBuyerListingIds.contains(listing.getId());
     }
 
-    private Map<Long, String> loadListingThumbnails(Collection<Message> messages) {
+    /**
+     * Chỉ nạp ảnh bìa cho các bài đăng người xem được phép truy cập, dùng HashMap bỏ qua URL null để tránh NPE.
+     */
+    private Map<Long, String> loadListingThumbnails(
+            Collection<Message> messages,
+            Long viewerId,
+            Set<Long> viewableBuyerListingIds
+    ) {
         Set<Long> listingIds = messages.stream()
                 .map(Message::getListing)
                 .filter(Objects::nonNull)
+                .filter(listing -> isListingAccessibleToViewer(listing, viewerId, viewableBuyerListingIds))
                 .map(ProductListing::getId)
                 .collect(Collectors.toSet());
         if (listingIds.isEmpty()) {
             return Map.of();
         }
-        return listingImageRepository.findCoverImages(listingIds)
-                .stream()
-                .collect(Collectors.toMap(
-                        ListingImage::getListingId,
-                        img -> mediaService.presignImageUrl(img.getImageUrl()),
-                        (first, ignored) -> first
-                ));
+        Map<Long, String> thumbnails = new HashMap<>();
+        for (ListingImage img : listingImageRepository.findCoverImages(listingIds)) {
+            if (thumbnails.containsKey(img.getListingId())) {
+                continue;
+            }
+            String url = mediaService.presignImageUrl(img.getImageUrl());
+            if (url != null) {
+                thumbnails.put(img.getListingId(), url);
+            }
+        }
+        return thumbnails;
     }
 
     private ChatMessageResponse toMessageResponse(
             Message message,
             Long viewerId,
-            Map<Long, String> listingThumbnails
+            Map<Long, String> listingThumbnails,
+            Set<Long> viewableBuyerListingIds
     ) {
         List<String> presignedImages = message.getImageUrls() == null
                 ? List.of()
@@ -704,7 +810,7 @@ public class ChatService {
         ChatMessageResponse.SharedListingRef listingRef = null;
         ProductListing listing = message.getListing();
         if (listing != null) {
-            boolean accessible = isListingAccessibleToViewer(listing, viewerId);
+            boolean accessible = isListingAccessibleToViewer(listing, viewerId, viewableBuyerListingIds);
             listingRef = new ChatMessageResponse.SharedListingRef(
                     listing.getId(),
                     accessible ? listing.getTitle() : null,
@@ -739,17 +845,24 @@ public class ChatService {
     }
 
     private static void publishAfterCommit(Runnable action) {
+        Runnable safeAction = () -> {
+            try {
+                action.run();
+            } catch (RuntimeException ex) {
+                log.warn("Post-commit WebSocket dispatch failed", ex);
+            }
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            action.run();
+                            safeAction.run();
                         }
                     }
             );
         } else {
-            action.run();
+            safeAction.run();
         }
     }
 
@@ -779,6 +892,10 @@ public class ChatService {
                     .withOffsetSameInstant(ZoneOffset.UTC)
                     .toLocalDateTime()
                     .truncatedTo(ChronoUnit.MILLIS);
+            // Chặn năm ngoài miền DATETIME(3) của MySQL (1000..9999)
+            if (updatedAt.getYear() < 1000 || updatedAt.getYear() > 9999) {
+                throw new BusinessException(ErrorCode.INVALID_CURSOR);
+            }
             long id = Long.parseLong(parts[1]);
             if (id <= 0) {
                 throw new BusinessException(ErrorCode.INVALID_CURSOR);

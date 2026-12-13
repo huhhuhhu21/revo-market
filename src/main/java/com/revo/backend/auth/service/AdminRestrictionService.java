@@ -30,6 +30,7 @@ import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -98,6 +99,7 @@ public class AdminRestrictionService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         if (target.getRole() != User.Role.USER
+                || !target.isEmailVerified()
                 || target.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(ErrorCode.INVALID_RESTRICTION_TARGET);
         }
@@ -148,48 +150,8 @@ public class AdminRestrictionService {
                 Notification.accountRestricted(target, restriction.getId())
         );
 
-        // 1. Chấm dứt toàn bộ yêu cầu mua PENDING liên quan (cả vai trò buyer lẫn seller)
-        List<Object[]> pendingRows =
-                requestRepository.findPendingAffectedByRestriction(targetId);
-        for (Object[] row : pendingRows) {
-            Long requestId = ((Number) row[0]).longValue();
-            Long listingId = ((Number) row[1]).longValue();
-
-            ProductListing listing = listingRepository
-                    .findByIdForUpdate(listingId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Listing not found: " + listingId
-                    ));
-            PurchaseRequest purchaseRequest = requestRepository
-                    .findByIdForUpdate(requestId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Request not found: " + requestId
-                    ));
-
-            if (!listing.getId().equals(purchaseRequest.getListing().getId())) {
-                throw new IllegalStateException("Purchase request/listing mismatch");
-            }
-            if (purchaseRequest.getStatus() != PurchaseRequestStatus.PENDING) {
-                continue;
-            }
-            boolean related = targetId.equals(purchaseRequest.getBuyer().getId())
-                    || targetId.equals(listing.getSeller().getId());
-            if (!related) {
-                continue;
-            }
-
-            purchaseRequest.withdraw();
-            requestRepository.saveAndFlush(purchaseRequest);
-
-            notifications.add(
-                    Notification.requestEndedByRestriction(purchaseRequest.getBuyer(), requestId)
-            );
-            notifications.add(
-                    Notification.requestEndedByRestriction(listing.getSeller(), requestId)
-            );
-        }
-
-        // 2. Xử lý các đơn đang mở liên quan theo FR-040
+        // 1. Xử lý các đơn đang mở liên quan theo FR-040 TRƯỚC
+        //    (duy trì thứ tự khóa Order -> Listing -> PaymentTransaction toàn hệ thống, tránh deadlock với Listing -> Order)
         List<Long> orderIds = orderRepository.findOrdersAffectedByRestriction(targetId);
         for (Long orderId : orderIds) {
             Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
@@ -221,6 +183,7 @@ public class AdminRestrictionService {
                     throw new IllegalStateException("Listing not in transaction: " + orderId);
                 }
 
+                boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
                 order.cancelBeforePickup(null, SYSTEM_REASON, now);
                 listing.releaseAfterCancellation();
                 orderRepository.saveAndFlush(order);
@@ -241,6 +204,18 @@ public class AdminRestrictionService {
                 );
                 if (updated != 1) {
                     throw new IllegalStateException("Cannot record cancellation: " + orderId);
+                }
+
+                if (refundedOnline) {
+                    orderRepository.appendCodRefundedEvent(
+                            orderId,
+                            order.getBuyer().getId(),
+                            order.getCodAmount(),
+                            isoAt,
+                            SYSTEM_REASON,
+                            now
+                    );
+                    notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
                 }
 
                 notifications.add(
@@ -292,11 +267,59 @@ public class AdminRestrictionService {
             }
         }
 
+        // 2. Sau khi xử lý đơn hàng mới chấm dứt toàn bộ yêu cầu mua PENDING (khóa Listing -> PurchaseRequest)
+        List<Object[]> pendingRows =
+                requestRepository.findPendingAffectedByRestriction(targetId);
+        for (Object[] row : pendingRows) {
+            Long requestId = ((Number) row[0]).longValue();
+            Long listingId = ((Number) row[1]).longValue();
+
+            ProductListing listing = listingRepository
+                    .findByIdForUpdate(listingId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Listing not found: " + listingId
+                    ));
+            PurchaseRequest purchaseRequest = requestRepository
+                    .findByIdForUpdate(requestId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Request not found: " + requestId
+                    ));
+
+            if (!listing.getId().equals(purchaseRequest.getListing().getId())) {
+                throw new IllegalStateException("Purchase request/listing mismatch");
+            }
+            if (purchaseRequest.getStatus() != PurchaseRequestStatus.PENDING) {
+                continue;
+            }
+            boolean related = targetId.equals(purchaseRequest.getBuyer().getId())
+                    || targetId.equals(listing.getSeller().getId());
+            if (!related) {
+                continue;
+            }
+
+            if (now.isAfter(purchaseRequest.getExpiresAt())) {
+                // Yêu cầu đã quá hạn trước thời điểm hạn chế: chốt EXPIRED thay vì ENDED và không gửi thông báo nhầm
+                purchaseRequest.expire();
+                requestRepository.saveAndFlush(purchaseRequest);
+                continue;
+            }
+
+            purchaseRequest.withdraw();
+            requestRepository.saveAndFlush(purchaseRequest);
+
+            notifications.add(
+                    Notification.requestEndedByRestriction(purchaseRequest.getBuyer(), requestId)
+            );
+            notifications.add(
+                    Notification.requestEndedByRestriction(listing.getSeller(), requestId)
+            );
+        }
+
         notificationRepository.saveAll(notifications);
         return restriction;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RestrictionResponse restrict(
             Long adminId,
             String rawUserId,
@@ -319,6 +342,9 @@ public class AdminRestrictionService {
         }
 
         String reason = request.reason().trim();
+        if (reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
 
         // 2. Kiểm tra ADMIN ACTIVE.
         User admin = userRepository.findById(adminId)
@@ -341,6 +367,7 @@ public class AdminRestrictionService {
                 ));
 
         if (target.getRole() != User.Role.USER
+                || !target.isEmailVerified()
                 || target.getStatus()
                 == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
@@ -361,9 +388,6 @@ public class AdminRestrictionService {
         LocalDateTime now =
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
-
-        String isoAt =
-                now.atOffset(ZoneOffset.UTC).toString();
 
         AccountRestriction restriction =
                 executeRestrictionLocked(admin, target, null, reason, now);
@@ -415,7 +439,7 @@ public class AdminRestrictionService {
     }
 
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RestrictionResponse release(
             Long adminId,
             String rawRestrictionId,
@@ -435,6 +459,9 @@ public class AdminRestrictionService {
         }
 
         String reason = request.releaseReason().trim();
+        if (reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
 
         // 2. Kiểm tra ADMIN hiện đang ACTIVE.
         User admin = userRepository.findById(adminId)

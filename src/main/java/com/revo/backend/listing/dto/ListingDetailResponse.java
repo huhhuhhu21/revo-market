@@ -8,6 +8,12 @@ import com.revo.backend.listing.entity.ListingStatus;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/**
+ * DTO chi tiết bài đăng (B03).
+ * Lưu ý hợp đồng JSON cho client: các trường quyền chủ bài (hiddenReasonType, isAdminHidden,
+ * isDeleted, canEdit, canHide, canRestore, canDelete, canMarkSold, lockReason) gắn
+ * {@code @JsonInclude(NON_NULL)} nên sẽ bị lược khỏi JSON khi người xem không phải chủ bài (kể cả ADMIN).
+ */
 public record ListingDetailResponse(
         Long id,
         SellerInfo seller,

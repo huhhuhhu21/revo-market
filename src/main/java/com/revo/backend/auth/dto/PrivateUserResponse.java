@@ -1,7 +1,7 @@
 
 package com.revo.backend.auth.dto;
 
-import java.time.Instant;
+import java.time.OffsetDateTime;
 
 public record PrivateUserResponse(
         Long id,
@@ -15,6 +15,6 @@ public record PrivateUserResponse(
         String addressLine,
         String province,
         String ward,
-        Instant createdAt,
-        Instant updatedAt
+        OffsetDateTime createdAt,
+        OffsetDateTime updatedAt
 ) {}

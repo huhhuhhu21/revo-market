@@ -3,16 +3,13 @@ package com.revo.backend.purchase.repository;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
-
-import java.util.List;
-import org.springframework.data.jpa.repository.EntityGraph;
 import java.util.List;
 import java.util.Optional;
 public interface PurchaseRequestRepository
@@ -75,6 +72,65 @@ public interface PurchaseRequestRepository
         """, nativeQuery = true)
     List<Object[]> findOrderLinks(
             @Param("requestIds") List<Long> requestIds
+    );
+
+    /**
+     * C02: Phân trang yêu cầu mua đã gửi, hỗ trợ lọc đúng theo trạng thái hiệu lực
+     * (PENDING quá hạn expiresAt được tính là EXPIRED).
+     */
+    @EntityGraph(attributePaths = {
+            "listing",
+            "listing.seller",
+            "buyer"
+    })
+    @Query("""
+            SELECT p
+            FROM PurchaseRequest p
+            WHERE p.buyer.id = :buyerId
+              AND (
+                  :filter IS NULL
+                  OR (:filter = :pendingStatus AND p.status = :pendingStatus AND p.expiresAt >= :now)
+                  OR (:filter = :expiredStatus AND (p.status = :expiredStatus OR (p.status = :pendingStatus AND p.expiresAt < :now)))
+                  OR (:filter <> :pendingStatus AND :filter <> :expiredStatus AND p.status = :filter)
+              )
+            ORDER BY p.createdAt DESC, p.id DESC
+            """)
+    Page<PurchaseRequest> findSentPage(
+            @Param("buyerId") Long buyerId,
+            @Param("filter") PurchaseRequestStatus filter,
+            @Param("pendingStatus") PurchaseRequestStatus pendingStatus,
+            @Param("expiredStatus") PurchaseRequestStatus expiredStatus,
+            @Param("now") LocalDateTime now,
+            Pageable pageable
+    );
+
+    /**
+     * C03: Phân trang yêu cầu mua đã nhận của người bán, đồng bộ trạng thái hiệu lực PENDING/EXPIRED.
+     */
+    @EntityGraph(attributePaths = {
+            "listing",
+            "listing.seller",
+            "buyer"
+    })
+    @Query("""
+            SELECT p
+            FROM PurchaseRequest p
+            WHERE p.listing.seller.id = :sellerId
+              AND (
+                  :filter IS NULL
+                  OR (:filter = :pendingStatus AND p.status = :pendingStatus AND p.expiresAt >= :now)
+                  OR (:filter = :expiredStatus AND (p.status = :expiredStatus OR (p.status = :pendingStatus AND p.expiresAt < :now)))
+                  OR (:filter <> :pendingStatus AND :filter <> :expiredStatus AND p.status = :filter)
+              )
+            ORDER BY p.createdAt DESC, p.id DESC
+            """)
+    Page<PurchaseRequest> findReceivedPage(
+            @Param("sellerId") Long sellerId,
+            @Param("filter") PurchaseRequestStatus filter,
+            @Param("pendingStatus") PurchaseRequestStatus pendingStatus,
+            @Param("expiredStatus") PurchaseRequestStatus expiredStatus,
+            @Param("now") LocalDateTime now,
+            Pageable pageable
     );
 
     @EntityGraph(attributePaths = {
@@ -178,23 +234,37 @@ public interface PurchaseRequestRepository
     FROM purchase_requests p
     WHERE p.status = 'PENDING'
       AND p.expires_at < :now
-    ORDER BY p.expires_at ASC, p.id ASC
+      AND p.id > :afterId
+    ORDER BY p.id ASC
     LIMIT 100
     """, nativeQuery = true)
     List<Long> findExpiredPendingRequestIds(
-            @Param("now") LocalDateTime now
+            @Param("now") LocalDateTime now,
+            @Param("afterId") Long afterId
     );
 
+    default List<Long> findExpiredPendingRequestIds(LocalDateTime now) {
+        return findExpiredPendingRequestIds(now, 0L);
+    }
+
+    /**
+     * Truy vấn các yêu cầu mua đang chờ bằng tham số kiểu enum (tương thích Hibernate 7).
+     */
     @Query("""
-    SELECT p.id, p.buyer.id
-    FROM PurchaseRequest p
-    WHERE p.listing.id = :listingId
-      AND p.status = 'PENDING'
-    ORDER BY p.id
-    """)
+            SELECT p.id, p.buyer.id
+            FROM PurchaseRequest p
+            WHERE p.listing.id = :listingId
+              AND p.status = :status
+            ORDER BY p.id
+            """)
     List<Object[]> findPendingForModeration(
-            @Param("listingId") Long listingId
+            @Param("listingId") Long listingId,
+            @Param("status") PurchaseRequestStatus status
     );
+
+    default List<Object[]> findPendingForModeration(Long listingId) {
+        return findPendingForModeration(listingId, PurchaseRequestStatus.PENDING);
+    }
 
     @Modifying(flushAutomatically = true)
     @Query(value = """

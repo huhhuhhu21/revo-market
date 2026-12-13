@@ -19,6 +19,7 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -49,7 +50,7 @@ public class AdminReturnShippingService {
         this.notificationRepository = notificationRepository;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminReturnShippingResponse complete(
             Long adminId,
             String rawOrderId,
@@ -118,8 +119,11 @@ public class AdminReturnShippingService {
                 );
 
         if (order.getStatus() == OrderStatus.CANCELED) {
-            if (!completedTimes.isEmpty()
-                    && Objects.equals(
+            if (completedTimes.isEmpty()) {
+                // Đơn đã bị hủy trước khi tiếp nhận (không qua luồng chuyển hoàn)
+                throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
+            }
+            if (Objects.equals(
                     parseIsoTime(completedTimes.get(0)),
                     actualAt
             )) {
@@ -276,6 +280,7 @@ public class AdminReturnShippingService {
         }
 
         // 14. Cập nhật đơn và giải phóng bài.
+        boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.completeReturnShippingCancellation(
                 cancellationActor,
                 cancelReason,
@@ -287,7 +292,7 @@ public class AdminReturnShippingService {
         orderRepository.saveAndFlush(order);
         listingRepository.saveAndFlush(listing);
 
-        // 15. Ghi lịch sử trong cùng transaction.
+        // 15. Ghi lịch sử trong cùng transaction (kèm COD_REFUNDED nếu đơn ONLINE đã giữ tiền).
         int updated =
                 orderRepository.appendReturnShippingCompletedEvent(
                         orderId,
@@ -307,6 +312,18 @@ public class AdminReturnShippingService {
 
         // 16. Thông báo cho hai bên và ADMIN ACTIVE.
         List<Notification> notifications = new ArrayList<>();
+
+        if (refundedOnline) {
+            orderRepository.appendCodRefundedEvent(
+                    orderId,
+                    order.getBuyer().getId(),
+                    order.getCodAmount(),
+                    recordedIso,
+                    cancelReason,
+                    recordedAt
+            );
+            notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+        }
 
         notifications.add(
                 Notification.returnShippingCompleted(

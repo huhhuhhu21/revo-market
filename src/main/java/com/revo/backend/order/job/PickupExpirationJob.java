@@ -53,53 +53,38 @@ public class PickupExpirationJob {
 
         LocalDateTime cutoff = now.minusMinutes(timeoutConfig.getPickupDeadlineMinutes());
 
-        // 1. Tìm tối đa 100 đơn cần kiểm tra.
-        List<Long> orderIds;
-
-        try {
-            orderIds =
-                    orderRepository.findExpiredPickupOrderIds(
-                            cutoff
-                    );
-
-        } catch (Exception ex) {
-            log.error(
-                    "Pickup expiration scan failed",
-                    ex
-            );
-            return;
-        }
-
         int canceled = 0;
+        long afterId = 0L;
+        final int maxBatches = 20;
 
-        // 2. Mỗi đơn xử lý trong transaction riêng.
-        for (Long orderId : orderIds) {
-
+        for (int batch = 0; batch < maxBatches; batch++) {
+            List<Long> orderIds;
             try {
-                boolean success =
-                        service.cancelIfExpired(orderId);
-
-                if (success) {
-                    canceled++;
-                }
-
+                orderIds = orderRepository.findExpiredPickupOrderIds(cutoff, afterId);
             } catch (Exception ex) {
-                // Một đơn lỗi không làm dừng
-                // xử lý các đơn khác.
-                log.error(
-                        "Cannot auto cancel order {}",
-                        orderId,
-                        ex
-                );
+                log.error("Pickup expiration scan failed (afterId={})", afterId, ex);
+                return;
+            }
+            if (orderIds.isEmpty()) {
+                break;
+            }
+            for (Long orderId : orderIds) {
+                afterId = orderId;
+                try {
+                    if (service.cancelIfExpired(orderId)) {
+                        canceled++;
+                    }
+                } catch (Exception ex) {
+                    log.error("Cannot auto cancel order {}", orderId, ex);
+                }
+            }
+            if (orderIds.size() < 100) {
+                break;
             }
         }
 
-        // 3. Ghi log khi có đơn bị hủy.
         if (canceled > 0) {
-            log.info(
-                    "Pickup expiration: auto canceled {} orders",
-                    canceled
-            );
+            log.info("Pickup expiration: auto canceled {} orders", canceled);
         }
     }
 }

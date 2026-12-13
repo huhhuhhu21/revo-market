@@ -122,8 +122,15 @@ public class ReturnRequestService {
                         ErrorCode.ORDER_NOT_FOUND
                 ));
 
-        // 3. Chỉ người mua thực sự của đơn mới được gửi.
-        if (!order.getBuyer().getId().equals(currentUserId)) {
+        // 3. Người ngoài giao dịch nhận 404 để che sự tồn tại đơn; chỉ seller của đơn nhận 403.
+        boolean isBuyer = order.getBuyer().getId().equals(currentUserId);
+        boolean isSeller = order.getSeller().getId().equals(currentUserId);
+        if (!isBuyer && !isSeller) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_NOT_FOUND
+            );
+        }
+        if (!isBuyer) {
             throw new BusinessException(
                     ErrorCode.ONLY_BUYER_CAN_RETURN
             );
@@ -381,11 +388,14 @@ public class ReturnRequestService {
             ReturnRequest returnRequest,
             boolean isAdmin
     ) {
-        // Chỉ tạo URL ảnh sau khi đã kiểm tra quyền.
-        List<String> imageUrls =
-                returnRequest.getEvidenceImages()
+        // Chỉ tạo URL ảnh sau khi đã kiểm tra quyền; phòng thủ null-check danh sách bằng chứng.
+        List<String> rawEvidenceImages = returnRequest.getEvidenceImages();
+        List<String> imageUrls = rawEvidenceImages == null
+                ? List.of()
+                : rawEvidenceImages
                         .stream()
                         .map(mediaService::presignReturnEvidenceUrl)
+                        .filter(Objects::nonNull)
                         .toList();
 
         ReturnStatus status = returnRequest.getStatus();
@@ -738,7 +748,7 @@ public class ReturnRequestService {
                 .toLocalDateTime()
                 .truncatedTo(ChronoUnit.MILLIS);
         if (actualAt.isAfter(recordedAt)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            throw new BusinessException(ErrorCode.RETURN_HANDOVER_TIME_INVALID);
         }
 
         Long orderId = returnRepository.findOrderIdByReturnId(returnId)
@@ -773,7 +783,7 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
         }
         if (actualAt.isBefore(approvedAt)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            throw new BusinessException(ErrorCode.RETURN_HANDOVER_TIME_INVALID);
         }
         // Với quy trình mô phỏng: ADMIN phải xác nhận trong hạn.
         // Không có nhánh xử lý ngoại lệ để mở lại yêu cầu đã quá hạn.
@@ -840,7 +850,7 @@ public class ReturnRequestService {
                 .toLocalDateTime()
                 .truncatedTo(ChronoUnit.MILLIS);
         if (actualAt.isAfter(recordedAt)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            throw new BusinessException(ErrorCode.RETURN_RECEIPT_TIME_INVALID);
         }
 
         Long orderId = returnRepository.findOrderIdByReturnId(returnId)
@@ -969,7 +979,7 @@ public class ReturnRequestService {
 
         String reason = request.reason().trim();
 
-        if (reason.isEmpty()) {
+        if (reason.isEmpty() || reason.length() > 2000) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
             );
@@ -1008,6 +1018,12 @@ public class ReturnRequestService {
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.RETURN_REQUEST_NOT_FOUND
                 ));
+
+        if (!orderId.equals(returnRequest.getOrder().getId())) {
+            throw new BusinessException(
+                    ErrorCode.RETURN_REQUEST_NOT_FOUND
+            );
+        }
 
         // 6. Retry: yêu cầu đã bị từ chối.
         if (returnRequest.getStatus()

@@ -69,15 +69,16 @@ public class AiSuggestionService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        if (user.getStatus() != User.Status.ACTIVE) {
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
-                    ErrorCode.ACCOUNT_RESTRICTED
+                    ErrorCode.ACCOUNT_NOT_VERIFIED
             );
         }
 
-        if (!user.isEmailVerified()) {
+        if (user.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(
-                    ErrorCode.ACCOUNT_NOT_VERIFIED
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -245,7 +246,10 @@ public class AiSuggestionService {
                     .append('\n');
         }
 
-        // 7. Đọc ảnh từ R2 private.
+        // 7. Fail-fast trước khi tải ảnh từ R2 nếu chưa cấu hình DeepSeek API key.
+        aiClient.ensureConfigured();
+
+        // Đọc ảnh từ R2 private.
         List<MediaService.AiImage> aiImages =
                 new ArrayList<>();
 
@@ -288,11 +292,12 @@ public class AiSuggestionService {
             );
         }
 
-        if (title.codePointCount(0, title.length()) > 100) {
-            title = title.substring(
-                    0,
-                    title.offsetByCodePoints(0, 100)
-            ).trim();
+        if (title.length() > 100) {
+            int cut = 100;
+            if (Character.isHighSurrogate(title.charAt(cut - 1))) {
+                cut--;
+            }
+            title = title.substring(0, cut).trim();
 
             warnings.add(
                     "Tiêu đề gợi ý đã được rút gọn."

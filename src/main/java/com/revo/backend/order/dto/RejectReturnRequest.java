@@ -2,7 +2,8 @@
 package com.revo.backend.order.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 public record RejectReturnRequest(
-        @NotBlank String reason
+        @NotBlank @Size(max = 2000) String reason
 ) {}

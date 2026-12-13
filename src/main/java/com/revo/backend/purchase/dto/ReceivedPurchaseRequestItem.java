@@ -1,5 +1,6 @@
 package com.revo.backend.purchase.dto;
 
+import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import java.time.OffsetDateTime;
 
@@ -8,6 +9,7 @@ public record ReceivedPurchaseRequestItem(
         PurchaseRequestResponse.ListingRef listing,
         PurchaseRequestResponse.Party buyer,
         Long offeredPrice,
+        PaymentMethod paymentMethod,
         PurchaseRequestStatus status,
         OffsetDateTime createdAt,
         OffsetDateTime expiresAt,

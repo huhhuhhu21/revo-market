@@ -1,15 +1,11 @@
 package com.revo.backend.listing.repository;
 
 import com.revo.backend.listing.entity.ProductListing;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.*;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
@@ -32,6 +28,7 @@ public interface ListingRepository
         FROM purchase_requests
         WHERE listing_id = :listingId
           AND status = 'PENDING'
+          AND expires_at >= UTC_TIMESTAMP(3)
         """, nativeQuery = true)
     long countPendingRequests(
             @Param("listingId") Long listingId
@@ -70,6 +67,38 @@ public interface ListingRepository
             @Param("buyerId") Long buyerId
     );
 
+    /**
+     * Truy vấn lô các listingId mà buyer có đơn hàng thuộc nhóm được phép xem bài đăng theo B03 (tránh N+1).
+     */
+    @Query(value = """
+        SELECT DISTINCT o.listing_id
+        FROM orders o
+        WHERE o.listing_id IN (:listingIds)
+          AND o.buyer_id = :buyerId
+          AND o.status IN (
+              'PENDING_PICKUP',
+              'IN_TRANSIT',
+              'DELIVERED',
+              'COMPLETED',
+              'PENDING_PAYMENT'
+          )
+        """, nativeQuery = true)
+    List<Long> findViewableListingIdsForBuyer(
+            @Param("listingIds") Collection<Long> listingIds,
+            @Param("buyerId") Long buyerId
+    );
+
+
+    /**
+     * Đọc scalar sellerId không khóa và không nạp entity vào L1 cache để khóa User trước Listing.
+     */
+    @Query("""
+        SELECT p.seller.id FROM ProductListing p
+        WHERE p.id = :listingId
+        """)
+    Optional<Long> findSellerIdById(
+            @Param("listingId") Long listingId
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -87,6 +116,7 @@ public interface ListingRepository
     FROM purchase_requests pr
     WHERE pr.listing_id IN (:listingIds)
       AND pr.status = 'PENDING'
+      AND pr.expires_at >= UTC_TIMESTAMP(3)
     GROUP BY pr.listing_id
     """, nativeQuery = true)
     List<Long> findListingIdsWithPendingRequests(

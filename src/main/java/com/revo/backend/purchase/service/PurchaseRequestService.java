@@ -14,10 +14,15 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
+import com.revo.backend.purchase.dto.ReceivedPurchaseRequestPage;
+import com.revo.backend.purchase.dto.SentPurchaseRequestPage;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
@@ -75,11 +80,34 @@ public class PurchaseRequestService {
             boolean created
     ) {}
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PurchaseRequestResponse create(Long buyerId, CreatePurchaseRequestRequest input) {
+        // 1. Truy vấn scalar sellerId theo listingId không khóa (không nạp entity vào L1 cache)
+        //    để luôn khóa User[S] theo thứ tự min(id) -> max(id) TRƯỚC khi khóa Listing[X],
+        //    vừa đồng bộ FR-040 với AdminRestrictionService vừa không tạo deadlock.
+        Long sellerId = listingRepository.findSellerIdById(input.listingId()).orElse(null);
+
+        User buyer;
+        User seller = null;
+        if (sellerId == null || buyerId.equals(sellerId)) {
+            buyer = userRepository.findByIdForShare(buyerId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+            if (buyerId.equals(sellerId)) {
+                seller = buyer;
+            }
+        } else {
+            Long firstUserId = Math.min(buyerId, sellerId);
+            Long secondUserId = Math.max(buyerId, sellerId);
+            User firstUser = userRepository.findByIdForShare(firstUserId).orElse(null);
+            User secondUser = userRepository.findByIdForShare(secondUserId).orElse(null);
+            buyer = buyerId.equals(firstUserId) ? firstUser : secondUser;
+            seller = sellerId.equals(firstUserId) ? firstUser : secondUser;
+            if (buyer == null) {
+                throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            }
+        }
+
         // Buyer không được lấy từ body. USER RESTRICTED không được tạo yêu cầu mới.
-        User buyer = userRepository.findById(buyerId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         ensureEligible(buyer);
 
         if (purchaseRequestRepository.countBuyerWithSavedAddress(buyerId) == 0) {
@@ -103,12 +131,20 @@ public class PurchaseRequestService {
             throw new BusinessException(ErrorCode.DELIVERY_ADDRESS_REQUIRED);
         }
 
-        // Khóa listing làm điểm điều phối chung cho các request của cùng một bài.
+        if (sellerId == null) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        }
+
+        // 2. Sau khi đã giữ User[S], khóa listing để điều phối các request của cùng một bài.
         ProductListing listing = listingRepository.findByIdForUpdate(input.listingId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
 
         if (listing.isDeleted()) {
             throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        }
+        // Xác minh lại chủ bài khớp sellerId đã khóa User[S] trước đó.
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
         }
         if (buyerId.equals(listing.getSeller().getId())) {
             throw new BusinessException(ErrorCode.CANNOT_BUY_OWN_LISTING);
@@ -119,8 +155,9 @@ public class PurchaseRequestService {
             throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
         }
 
-        User seller = listing.getSeller();
-        if (!isEligible(seller) || listingRepository.countActiveOrders(listing.getId()) > 0) {
+        if (seller == null
+                || !isEligible(seller)
+                || listingRepository.countActiveOrders(listing.getId()) > 0) {
             throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
         }
 
@@ -175,11 +212,12 @@ public class PurchaseRequestService {
         if (user.getRole() != User.Role.USER) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
+        }
         if (user.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
-        }
-        if (!user.isEmailVerified()) {
-            throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
         }
         if (user.getPhone() == null || user.getPhone().isBlank()) {
             throw new BusinessException(ErrorCode.CONTACT_PHONE_REQUIRED);
@@ -209,38 +247,54 @@ public class PurchaseRequestService {
         return false;
     }
 
-    @Transactional(readOnly = true)
-    public List<SentPurchaseRequestItem> getSentRequests(
-            Long buyerId,
-            String status
-    ) {
-        PurchaseRequestStatus filter = parseStatusFilter(status);
+    private static final int MAX_PAGE_SIZE = 50;
 
+    private void requireUserRole(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public SentPurchaseRequestPage getSentRequests(
+            Long buyerId,
+            String status,
+            int page,
+            int size
+    ) {
+        requireUserRole(buyerId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.INVALID_PAGINATION);
+        }
+
+        PurchaseRequestStatus filter = parseStatusFilter(status);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        List<PurchaseRequest> requests =
-                purchaseRequestRepository
-                        .findByBuyer_IdOrderByCreatedAtDescIdDesc(buyerId);
+        Page<PurchaseRequest> requestPage = purchaseRequestRepository.findSentPage(
+                buyerId,
+                filter,
+                PurchaseRequestStatus.PENDING,
+                PurchaseRequestStatus.EXPIRED,
+                now,
+                PageRequest.of(page, size)
+        );
 
+        List<PurchaseRequest> requests = requestPage.getContent();
         Map<Long, OrderLink> orderLinks = loadOrderLinks(requests);
 
-        List<SentPurchaseRequestItem> result = new ArrayList<>();
+        List<SentPurchaseRequestItem> result = new ArrayList<>(requests.size());
 
         for (PurchaseRequest request : requests) {
-
-            PurchaseRequestStatus effective =
-                    effectiveStatus(request, now);
-
-            if (filter != null && filter != effective) {
-                continue;
-            }
-
+            PurchaseRequestStatus effective = effectiveStatus(request, now);
             OrderLink orderLink = orderLinks.get(request.getId());
 
             result.add(new SentPurchaseRequestItem(
                     request.getId(),
                     listingRefForBuyer(request, orderLink),
                     request.getOfferedPrice(),
+                    request.getPaymentMethod(),
                     effective,
                     request.getCreatedAt().atOffset(ZoneOffset.UTC),
                     request.getExpiresAt().atOffset(ZoneOffset.UTC),
@@ -249,36 +303,46 @@ public class PurchaseRequestService {
             ));
         }
 
-        return result;
+        return new SentPurchaseRequestPage(
+                result,
+                requestPage.getNumber(),
+                requestPage.getSize(),
+                requestPage.getTotalElements(),
+                requestPage.hasNext()
+        );
     }
 
     @Transactional(readOnly = true)
-    public List<ReceivedPurchaseRequestItem> getReceivedRequests(
+    public ReceivedPurchaseRequestPage getReceivedRequests(
             Long sellerId,
-            String status
+            String status,
+            int page,
+            int size
     ) {
-        PurchaseRequestStatus filter = parseStatusFilter(status);
+        requireUserRole(sellerId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE || (long) page * size > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.INVALID_PAGINATION);
+        }
 
+        PurchaseRequestStatus filter = parseStatusFilter(status);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        List<PurchaseRequest> requests =
-                purchaseRequestRepository
-                        .findByListing_Seller_IdOrderByCreatedAtDescIdDesc(
-                                sellerId
-                        );
+        Page<PurchaseRequest> requestPage = purchaseRequestRepository.findReceivedPage(
+                sellerId,
+                filter,
+                PurchaseRequestStatus.PENDING,
+                PurchaseRequestStatus.EXPIRED,
+                now,
+                PageRequest.of(page, size)
+        );
 
+        List<PurchaseRequest> requests = requestPage.getContent();
         Map<Long, OrderLink> orderLinks = loadOrderLinks(requests);
 
-        List<ReceivedPurchaseRequestItem> result = new ArrayList<>();
+        List<ReceivedPurchaseRequestItem> result = new ArrayList<>(requests.size());
 
         for (PurchaseRequest request : requests) {
-
-            PurchaseRequestStatus effective =
-                    effectiveStatus(request, now);
-
-            if (filter != null && effective != filter) {
-                continue;
-            }
+            PurchaseRequestStatus effective = effectiveStatus(request, now);
 
             ProductListing listing = request.getListing();
             User seller = listing.getSeller();
@@ -293,8 +357,7 @@ public class PurchaseRequestService {
             boolean sellerEligible = isEligible(seller);
             boolean buyerEligible = isEligible(buyer);
 
-            boolean pending =
-                    effective == PurchaseRequestStatus.PENDING;
+            boolean pending = effective == PurchaseRequestStatus.PENDING;
 
             boolean canReject =
                     pending
@@ -321,6 +384,7 @@ public class PurchaseRequestService {
                             buyer.getFullName()
                     ),
                     request.getOfferedPrice(),
+                    request.getPaymentMethod(),
                     effective,
                     request.getCreatedAt().atOffset(ZoneOffset.UTC),
                     request.getExpiresAt().atOffset(ZoneOffset.UTC),
@@ -330,7 +394,13 @@ public class PurchaseRequestService {
             ));
         }
 
-        return result;
+        return new ReceivedPurchaseRequestPage(
+                result,
+                requestPage.getNumber(),
+                requestPage.getSize(),
+                requestPage.getTotalElements(),
+                requestPage.hasNext()
+        );
     }
 
 
@@ -405,41 +475,46 @@ public class PurchaseRequestService {
         return links;
     }
 
+    /**
+     * Đồng bộ chính xác quy tắc detailAccessible theo B03 (ListingService.getDetail):
+     * - Bài chưa xóa, không bị ADMIN ẩn.
+     * - Công khai khi seller ACTIVE và bài ở trạng thái AVAILABLE hoặc SOLD.
+     * - Hoặc buyer có đơn thuộc nhóm xem được (kể cả COMPLETED) khi bài IN_TRANSACTION hoặc SOLD.
+     */
     private PurchaseRequestResponse.ListingRef listingRefForBuyer(
             PurchaseRequest request,
             OrderLink orderLink
     ) {
         ProductListing listing = request.getListing();
-
         User seller = listing.getSeller();
 
         boolean publiclyAccessible =
                 seller.getStatus() == User.Status.ACTIVE
-                        && seller.isEmailVerified()
-                        && seller.getPhone() != null
-                        && !seller.getPhone().isBlank()
                         && (
                         listing.getStatus() == ListingStatus.AVAILABLE
                                 || listing.getStatus() == ListingStatus.SOLD
                 );
 
-        boolean activeOrder =
+        boolean viewableOrder =
                 orderLink != null
                         && (
                         "PENDING_PAYMENT".equals(orderLink.status())
                                 || "PENDING_PICKUP".equals(orderLink.status())
                                 || "IN_TRANSIT".equals(orderLink.status())
                                 || "DELIVERED".equals(orderLink.status())
+                                || "COMPLETED".equals(orderLink.status())
                 );
 
         boolean transactionAccessible =
-                listing.getStatus() == ListingStatus.IN_TRANSACTION
-                        && activeOrder;
+                viewableOrder
+                        && (
+                        listing.getStatus() == ListingStatus.IN_TRANSACTION
+                                || listing.getStatus() == ListingStatus.SOLD
+                );
 
         boolean detailAccessible =
                 !listing.isDeleted()
                         && !listing.isAdminHidden()
-                        && listing.getHiddenReasonType() == null
                         && (publiclyAccessible || transactionAccessible);
 
         return new PurchaseRequestResponse.ListingRef(
@@ -633,7 +708,7 @@ public class PurchaseRequestService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AcceptResult accept(
             Long currentUserId,
             String rawRequestId
@@ -664,10 +739,15 @@ public class PurchaseRequestService {
 
         User seller = listing.getSeller();
 
-        // 4. Chỉ chủ bài là USER mới có quyền chấp nhận.
-        if (!seller.getId().equals(currentUserId)
-                || seller.getRole() != User.Role.USER) {
-
+        // 4. Người ngoài giao dịch nhận 404; chỉ buyer (đối tác còn lại) mới nhận 403.
+        boolean isSeller = seller.getId().equals(currentUserId);
+        boolean isBuyer = request.getBuyer().getId().equals(currentUserId);
+        if (!isSeller && !isBuyer) {
+            throw new BusinessException(
+                    ErrorCode.PURCHASE_REQUEST_NOT_FOUND
+            );
+        }
+        if (!isSeller || seller.getRole() != User.Role.USER) {
             throw new BusinessException(
                     ErrorCode.NOT_LISTING_OWNER
             );
@@ -749,7 +829,8 @@ public class PurchaseRequestService {
             );
         }
 
-        // 10. Ghi nhận các người mua còn PENDING để thông báo.
+        // 10. Chốt các yêu cầu đã quá hạn về EXPIRED trước, sau đó mới ghi nhận các yêu cầu còn PENDING để thông báo.
+        purchaseRequestRepository.expirePendingForListing(listingId, now);
         List<Object[]> otherRecipients =
                 purchaseRequestRepository.findOtherPendingRecipients(
                         listingId,
@@ -873,8 +954,9 @@ public class PurchaseRequestService {
             PurchaseRequest request, Order order
     ) {
         LocalDateTime createdAt = order.getCreatedAt();
-        OffsetDateTime pickupDeadline = order.getStatus() == OrderStatus.PENDING_PICKUP
-                ? createdAt.plusMinutes(timeoutConfig.getPickupDeadlineMinutes()).atOffset(ZoneOffset.UTC)
+        LocalDateTime pickupBase = order.getPickupBaseTime();
+        OffsetDateTime pickupDeadline = order.getStatus() == OrderStatus.PENDING_PICKUP && pickupBase != null
+                ? pickupBase.plusMinutes(timeoutConfig.getPickupDeadlineMinutes()).atOffset(ZoneOffset.UTC)
                 : null;
         OffsetDateTime paymentExpiresAt = order.getPaymentExpiresAt() == null
                 ? null
@@ -930,10 +1012,15 @@ public class PurchaseRequestService {
 
         User seller = listing.getSeller();
 
-        // 5. Chỉ đúng chủ bài được từ chối yêu cầu.
-        if (!seller.getId().equals(currentUserId)
-                || seller.getRole() != User.Role.USER) {
-
+        // 5. Người ngoài giao dịch nhận 404; chỉ buyer (đối tác còn lại) mới nhận 403.
+        boolean isSeller = seller.getId().equals(currentUserId);
+        boolean isBuyer = request.getBuyer().getId().equals(currentUserId);
+        if (!isSeller && !isBuyer) {
+            throw new BusinessException(
+                    ErrorCode.PURCHASE_REQUEST_NOT_FOUND
+            );
+        }
+        if (!isSeller || seller.getRole() != User.Role.USER) {
             throw new BusinessException(
                     ErrorCode.NOT_LISTING_OWNER
             );
@@ -1043,11 +1130,16 @@ public class PurchaseRequestService {
                         ErrorCode.PURCHASE_REQUEST_NOT_FOUND
                 ));
 
-        // 5. Chỉ người mua sở hữu request được rút.
+        // 5. Người ngoài giao dịch nhận 404; chỉ seller (đối tác còn lại) mới nhận 403.
         User buyer = request.getBuyer();
-
-        if (!buyer.getId().equals(currentUserId)
-                || buyer.getRole() != User.Role.USER) {
+        boolean isBuyer = buyer.getId().equals(currentUserId);
+        boolean isSeller = listing.getSeller().getId().equals(currentUserId);
+        if (!isBuyer && !isSeller) {
+            throw new BusinessException(
+                    ErrorCode.PURCHASE_REQUEST_NOT_FOUND
+            );
+        }
+        if (!isBuyer || buyer.getRole() != User.Role.USER) {
             throw new BusinessException(
                     ErrorCode.NOT_REQUEST_BUYER
             );

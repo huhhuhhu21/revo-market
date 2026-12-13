@@ -20,6 +20,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -50,7 +51,7 @@ public class AdminDeliveryService {
         this.notificationRepository = notificationRepository;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminDeliveryResponse deliver(
             Long adminId,
             String rawOrderId,
@@ -313,7 +314,7 @@ public class AdminDeliveryService {
         return false;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminDeliveryResponse markDeliveryFailed(
             Long adminId,
             String rawOrderId,
@@ -357,11 +358,13 @@ public class AdminDeliveryService {
             throw new BusinessException(ErrorCode.DELIVERY_TIME_INVALID);
         }
 
-        // Chống trùng (Idempotency): nếu đã có yêu cầu hủy chờ chuyển hoàn
+        // Chống trùng (Idempotency): chỉ trả 200 nếu yêu cầu hủy chờ chuyển hoàn trước đó do ADMIN tạo với cùng lý do
         List<Object[]> previous = orderRepository.findCancellationRequests(orderId);
         if (!previous.isEmpty()) {
-            String previousReason = previous.get(0)[1] == null ? null : previous.get(0)[1].toString();
-            if (Objects.equals(reason, previousReason)) {
+            Object[] latest = previous.get(0);
+            String previousReason = latest[1] == null ? null : latest[1].toString();
+            String previousActorType = latest.length > 2 && latest[2] != null ? latest[2].toString() : null;
+            if ("ADMIN".equals(previousActorType) && Objects.equals(reason, previousReason)) {
                 return buildResponse(order);
             }
             throw new BusinessException(ErrorCode.CANCELLATION_ALREADY_PENDING);

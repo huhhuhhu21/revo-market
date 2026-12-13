@@ -1,6 +1,7 @@
 package com.revo.backend.chat.repository;
 
 import com.revo.backend.chat.entity.Message;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +25,23 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
             String clientMessageId
     );
 
+    /**
+     * Tra cứu lại idempotency với khóa PESSIMISTIC_READ (current read trong InnoDB)
+     * sau khi đã khóa cặp User để bắt kịp retry song song vừa commit.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @EntityGraph(attributePaths = {"conversation", "conversation.user1", "conversation.user2", "listing", "listing.seller"})
+    @Query("""
+            SELECT m
+            FROM Message m
+            WHERE m.sender.id = :senderId
+              AND m.clientMessageId = :clientMessageId
+            """)
+    Optional<Message> findBySender_IdAndClientMessageIdForUpdate(
+            @Param("senderId") Long senderId,
+            @Param("clientMessageId") String clientMessageId
+    );
+
     boolean existsByIdAndConversation_Id(Long messageId, Long conversationId);
 
     /**
@@ -31,7 +50,6 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     @Query("""
   SELECT m
   FROM Message m
-  LEFT JOIN FETCH m.listing
   WHERE m.id IN (
    SELECT MAX(m2.id)
    FROM Message m2

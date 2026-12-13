@@ -17,6 +17,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -44,6 +45,14 @@ public class VnpayService {
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter VNP_TIME =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    public record VnpayCallbackResult(
+            String rspCode,
+            String message,
+            String paymentStatus,
+            String orderStatus
+    ) {}
 
     private final OrderRepository orderRepository;
     private final PaymentTransactionRepository txRepository;
@@ -64,6 +73,18 @@ public class VnpayService {
             @Value("${app.vnpay.pay-url}") String payUrl,
             @Value("${app.vnpay.return-url}") String returnUrl
     ) {
+        if (tmnCode == null || tmnCode.isBlank()) {
+            throw new IllegalArgumentException("app.vnpay.tmn-code must not be blank");
+        }
+        if (hashSecret == null || hashSecret.isBlank()) {
+            throw new IllegalArgumentException("app.vnpay.hash-secret must not be blank");
+        }
+        if (payUrl == null || payUrl.isBlank()) {
+            throw new IllegalArgumentException("app.vnpay.pay-url must not be blank");
+        }
+        if (returnUrl == null || returnUrl.isBlank()) {
+            throw new IllegalArgumentException("app.vnpay.return-url must not be blank");
+        }
         this.orderRepository = orderRepository;
         this.txRepository = txRepository;
         this.notificationRepository = notificationRepository;
@@ -82,22 +103,45 @@ public class VnpayService {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
-        if (!order.getBuyer().getId().equals(currentUserId)) {
+        // Người ngoài giao dịch nhận 404 để không lộ sự tồn tại đơn; chỉ seller của đơn mới nhận 403
+        boolean isBuyer = order.getBuyer().getId().equals(currentUserId);
+        boolean isSeller = order.getSeller().getId().equals(currentUserId);
+        if (!isBuyer && !isSeller) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        if (!isBuyer) {
             throw new BusinessException(ErrorCode.ONLY_BUYER_CAN_PAY);
         }
         if (order.getPaymentMethod() != PaymentMethod.ONLINE
                 || order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BusinessException(ErrorCode.ORDER_NOT_PENDING_PAYMENT);
         }
+        // Phòng thủ: không tạo link thanh toán khi bài đăng đã bị ADMIN ẩn hoặc các bên không còn ACTIVE
+        if (order.getListing().isAdminHidden()) {
+            throw new BusinessException(ErrorCode.LISTING_ADMIN_HIDDEN);
+        }
+        if (order.getBuyer().getStatus() != User.Status.ACTIVE
+                || order.getSeller().getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.PARTICIPANT_NOT_ELIGIBLE);
+        }
 
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime expiresAtUtc = order.getPaymentExpiresAt();
-        if (expiresAtUtc == null || !nowUtc.isBefore(expiresAtUtc)) {
+        // Đảm bảo vnp_ExpireDate luôn lớn hơn vnp_CreateDate ít nhất 1 giây (đơn vị của VNPay là giây)
+        if (expiresAtUtc == null || !nowUtc.plusSeconds(1).isBefore(expiresAtUtc)) {
             throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
         }
 
-        String txnRef = "REVO" + orderId + "T" + System.currentTimeMillis();
+        long vnpAmount;
+        try {
+            vnpAmount = Math.multiplyExact(order.getTransactionPrice(), 100L);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        // Gắn hậu tố 8 ký tự hex ngẫu nhiên để chống trùng txn_ref khi tạo cùng mili-giây
+        String txnRef = "REVO" + orderId + "T" + System.currentTimeMillis() + "R" + randomHex(4);
         PaymentTransaction tx = PaymentTransaction.createVnpay(
                 order, txnRef, expiresAtUtc
         );
@@ -113,7 +157,7 @@ public class VnpayService {
         params.put("vnp_Version", "2.1.0");
         params.put("vnp_Command", "pay");
         params.put("vnp_TmnCode", tmnCode);
-        params.put("vnp_Amount", String.valueOf(order.getTransactionPrice() * 100L));
+        params.put("vnp_Amount", String.valueOf(vnpAmount));
         params.put("vnp_CurrCode", "VND");
         params.put("vnp_TxnRef", txnRef);
         params.put("vnp_OrderInfo", "Thanh toan don hang " + orderId);
@@ -138,10 +182,20 @@ public class VnpayService {
 
     @Transactional
     public Map<String, String> handleVnpayCallback(Map<String, String> allParams) {
+        VnpayCallbackResult result = processVnpayCallback(allParams);
+        return Map.of("RspCode", result.rspCode(), "Message", result.message());
+    }
+
+    @Transactional
+    public VnpayCallbackResult handleVnpayReturn(Map<String, String> allParams) {
+        return processVnpayCallback(allParams);
+    }
+
+    private VnpayCallbackResult processVnpayCallback(Map<String, String> allParams) {
         // 1. Xác thực chữ ký HMAC-SHA512 trước khi chạm vào database
         String receivedHash = allParams.get("vnp_SecureHash");
         if (receivedHash == null || receivedHash.isBlank()) {
-            return Map.of("RspCode", "97", "Message", "Invalid Checksum");
+            return new VnpayCallbackResult("97", "Invalid Checksum", null, null);
         }
 
         Map<String, String> sorted = new TreeMap<>();
@@ -159,40 +213,51 @@ public class VnpayService {
                 expectedHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8),
                 receivedHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8)
         )) {
-            return Map.of("RspCode", "97", "Message", "Invalid Checksum");
+            return new VnpayCallbackResult("97", "Invalid Checksum", null, null);
+        }
+
+        // Xác minh mã định danh merchant vnp_TmnCode khớp cấu hình hệ thống
+        if (!tmnCode.equals(allParams.get("vnp_TmnCode"))) {
+            return new VnpayCallbackResult("97", "Invalid Checksum", null, null);
         }
 
         String txnRef = allParams.get("vnp_TxnRef");
         if (txnRef == null || txnRef.isBlank()) {
-            return Map.of("RspCode", "01", "Message", "Order not found");
+            return new VnpayCallbackResult("01", "Order not found", null, null);
         }
 
         // 2. Lấy orderId không khóa, sau đó LUÔN khóa Order trước -> PaymentTransaction sau
         //    (trùng chiều khóa với PaymentExpirationService, OrderService, AdminRestrictionService)
         Long orderId = txRepository.findOrderIdByTxnRef(txnRef).orElse(null);
         if (orderId == null) {
-            return Map.of("RspCode", "01", "Message", "Order not found");
+            return new VnpayCallbackResult("01", "Order not found", null, null);
         }
 
         Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null) {
-            return Map.of("RspCode", "01", "Message", "Order not found");
+            return new VnpayCallbackResult("01", "Order not found", null, null);
         }
 
         PaymentTransaction tx = txRepository.findByTxnRefForUpdate(txnRef).orElse(null);
         if (tx == null || !order.getId().equals(tx.getOrder().getId())) {
-            return Map.of("RspCode", "01", "Message", "Order not found");
+            return new VnpayCallbackResult("01", "Order not found", null, null);
         }
 
         // 3. Đối chiếu số tiền (VNPay nhân 100 theo quy ước đơn vị tiền tệ)
         long vnpAmount;
+        long expectedVnpAmount;
         try {
             vnpAmount = Long.parseLong(allParams.getOrDefault("vnp_Amount", "0"));
-        } catch (NumberFormatException ex) {
-            return Map.of("RspCode", "04", "Message", "Invalid amount");
+            expectedVnpAmount = Math.multiplyExact(tx.getAmount(), 100L);
+        } catch (NumberFormatException | ArithmeticException ex) {
+            return new VnpayCallbackResult(
+                    "04", "Invalid amount", tx.getStatus().name(), order.getStatus().name()
+            );
         }
-        if (vnpAmount != tx.getAmount() * 100L) {
-            return Map.of("RspCode", "04", "Message", "Invalid amount");
+        if (vnpAmount != expectedVnpAmount) {
+            return new VnpayCallbackResult(
+                    "04", "Invalid amount", tx.getStatus().name(), order.getStatus().name()
+            );
         }
 
         String responseCode = allParams.get("vnp_ResponseCode");
@@ -200,27 +265,40 @@ public class VnpayService {
         String gatewayTxnNo = allParams.get("vnp_TransactionNo");
         boolean success = "00".equals(responseCode) && "00".equals(transactionStatus);
 
-        // 4. Kiểm tra idempotency: giao dịch đã chốt kết quả cuối thì trả 02 ngay
+        // 4. Kiểm tra idempotency: giao dịch đã chốt SUCCESS hoặc REFUND_REQUIRED thì trả 02 ngay
         PaymentTransaction.Status currentTxStatus = tx.getStatus();
         if (currentTxStatus == PaymentTransaction.Status.SUCCESS
-                || currentTxStatus == PaymentTransaction.Status.FAILED
                 || currentTxStatus == PaymentTransaction.Status.REFUND_REQUIRED) {
-            return Map.of("RspCode", "02", "Message", "Order already confirmed");
+            return new VnpayCallbackResult(
+                    "02", "Order already confirmed", currentTxStatus.name(), order.getStatus().name()
+            );
         }
 
-        // Nếu tx đã EXPIRED và VNPay báo thất bại -> khách không mất tiền, giữ nguyên EXPIRED
-        if (currentTxStatus == PaymentTransaction.Status.EXPIRED && !success) {
-            return Map.of("RspCode", "02", "Message", "Order already confirmed");
+        // Nếu tx đã EXPIRED hoặc FAILED và VNPay báo không thành công -> khách không mất tiền, giữ nguyên trạng thái.
+        // Ngược lại nếu callback hợp lệ 00/00 đến sau khi tx bị đánh dấu EXPIRED/FAILED thì vẫn đi tiếp xử lý / REFUND_REQUIRED.
+        if ((currentTxStatus == PaymentTransaction.Status.EXPIRED
+                || currentTxStatus == PaymentTransaction.Status.FAILED) && !success) {
+            return new VnpayCallbackResult(
+                    "02", "Order already confirmed", currentTxStatus.name(), order.getStatus().name()
+            );
         }
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
 
-        // 5. Giao dịch PENDING nhưng VNPay báo thất bại / người dùng hủy trên cổng
+        // 5. Giao dịch PENDING nhưng VNPay báo chưa hoàn tất / thất bại
         if (!success) {
+            // Không chốt FAILED sớm khi VNPay báo giao dịch đang chờ hoàn tất (vnp_TransactionStatus == "01")
+            if ("01".equals(transactionStatus)) {
+                return new VnpayCallbackResult(
+                        "00", "Confirm Success", tx.getStatus().name(), order.getStatus().name()
+                );
+            }
             tx.markFailed(gatewayTxnNo, responseCode);
             txRepository.saveAndFlush(tx);
-            return Map.of("RspCode", "00", "Message", "Confirm Success");
+            return new VnpayCallbackResult(
+                    "00", "Confirm Success", tx.getStatus().name(), order.getStatus().name()
+            );
         }
 
         // 6. Nhánh thanh toán thành công (00/00) NHƯNG đơn không còn chờ thanh toán
@@ -261,8 +339,10 @@ public class VnpayService {
             }
             notificationRepository.saveAll(alerts);
 
-            // Transaction commit bình thường; trả 02 để VNPay dừng retry và return URL biết đơn không mở lại
-            return Map.of("RspCode", "02", "Message", "Order already confirmed");
+            // Transaction commit bình thường; trả 02 để VNPay dừng retry và return URL biết rõ REFUND_REQUIRED
+            return new VnpayCallbackResult(
+                    "02", "Order already confirmed", tx.getStatus().name(), order.getStatus().name()
+            );
         }
 
         // 7. Nhánh thanh toán thành công chuẩn: chuyển đơn sang PENDING_PICKUP và giữ tiền (HELD)
@@ -290,16 +370,24 @@ public class VnpayService {
                 Notification.paymentSucceeded(order.getSeller(), order.getId(), false)
         ));
 
-        return Map.of("RspCode", "00", "Message", "Confirm Success");
+        return new VnpayCallbackResult(
+                "00", "Confirm Success", tx.getStatus().name(), order.getStatus().name()
+        );
+    }
+
+    private static String randomHex(int byteLength) {
+        byte[] bytes = new byte[byteLength];
+        SECURE_RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
     }
 
     private static String buildSignedQuery(Map<String, String> sortedParams) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> entry : sortedParams.entrySet()) {
             if (sb.length() > 0) sb.append('&');
-            sb.append(URLEncoder.encode(entry.getKey(), StandardCharsets.US_ASCII));
+            sb.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8));
             sb.append('=');
-            sb.append(URLEncoder.encode(entry.getValue(), StandardCharsets.US_ASCII));
+            sb.append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
         }
         return sb.toString();
     }

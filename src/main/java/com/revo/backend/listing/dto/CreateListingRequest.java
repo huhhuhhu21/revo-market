@@ -23,6 +23,8 @@ public record CreateListingRequest(
 
         @NotNull
         @DecimalMin("1")
+        @DecimalMax("100000000000")
+        @Digits(integer = 12, fraction = 0)
         BigDecimal listedPrice,
 
         @NotNull

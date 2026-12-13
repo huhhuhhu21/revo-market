@@ -57,8 +57,8 @@ public class AdminReturnListService {
             );
         }
 
-        // 2. Kiểm tra phân trang.
-        if (page < 0 || size < 1 || size > 100) {
+        // 2. Kiểm tra phân trang và chống tràn offset.
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
             throw new BusinessException(
                     ErrorCode.INVALID_PAGINATION
             );
