@@ -133,17 +133,39 @@ public class CodSettlementService {
             }
         }
 
-        // 7. Kiểm tra số tiền COD.
-        // REVO hiện mô phỏng phí vận chuyển = 0.
-        if (order.getCodAmount() == null
-                || !order.getCodAmount().equals(
-                order.getTransactionPrice()
-        )
+        // 7. Kiểm tra nhất quán số tiền COD (giá giao dịch + phí giao hàng) và phân bổ phí sàn.
+        if (order.getTransactionPrice() == null
                 || order.getShippingFee() == null
-                || order.getShippingFee() != 0L) {
-
+                || order.getShippingFee() < 0L
+                || order.getCodAmount() == null
+                || order.getPlatformFeeAmount() == null
+                || order.getPlatformFeeAmount() < 0L
+                || order.getSellerPayoutAmount() == null
+                || order.getSellerPayoutAmount() < 0L) {
             throw new IllegalStateException(
                     "Invalid COD amount: " + orderId
+            );
+        }
+
+        long expectedCodAmount;
+        try {
+            expectedCodAmount = Math.addExact(
+                    order.getTransactionPrice(),
+                    order.getShippingFee()
+            );
+        } catch (ArithmeticException ex) {
+            throw new IllegalStateException(
+                    "COD amount overflow: " + orderId,
+                    ex
+            );
+        }
+
+        if (!order.getCodAmount().equals(expectedCodAmount)
+                || !order.getSellerPayoutAmount().equals(
+                        order.getTransactionPrice() - order.getPlatformFeeAmount()
+                )) {
+            throw new IllegalStateException(
+                    "Invalid COD/fee breakdown: " + orderId
             );
         }
 
@@ -152,7 +174,7 @@ public class CodSettlementService {
         order.settleCod(now, timeoutConfig.getCodSettleMinutes());
         orderRepository.saveAndFlush(order);
 
-        // 9. Ghi sự kiện COD_SETTLED.
+        // 9. Ghi sự kiện COD_SETTLED kèm phí sàn và số tiền thực nhận của người bán.
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
 
@@ -160,6 +182,8 @@ public class CodSettlementService {
                 orderId,
                 order.getSeller().getId(),
                 order.getCodAmount(),
+                order.getPlatformFeeAmount(),
+                order.getSellerPayoutAmount(),
                 isoAt,
                 now
         );
@@ -171,11 +195,13 @@ public class CodSettlementService {
             );
         }
 
-        // 10. Chỉ thông báo cho người bán.
+        // 10. Chỉ thông báo cho người bán kèm số tiền thực nhận và phí sàn đã trừ.
         notificationRepository.save(
                 Notification.codSettled(
                         order.getSeller(),
-                        orderId
+                        orderId,
+                        order.getSellerPayoutAmount(),
+                        order.getPlatformFeeAmount()
                 )
         );
 

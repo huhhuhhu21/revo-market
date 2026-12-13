@@ -133,9 +133,11 @@ public class VnpayService {
             throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
         }
 
+        // Thu tổng tiền đơn hàng gồm giá giao dịch + phí giao hàng (codAmount).
+        long payableAmount = order.getCodAmount();
         long vnpAmount;
         try {
-            vnpAmount = Math.multiplyExact(order.getTransactionPrice(), 100L);
+            vnpAmount = Math.multiplyExact(payableAmount, 100L);
         } catch (ArithmeticException ex) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
@@ -174,7 +176,7 @@ public class VnpayService {
 
         return new CreatePaymentResponse(
                 orderId, txnRef, "VNPAY",
-                order.getTransactionPrice(),
+                payableAmount,
                 fullUrl,
                 expiresAtUtc.atOffset(ZoneOffset.UTC)
         );

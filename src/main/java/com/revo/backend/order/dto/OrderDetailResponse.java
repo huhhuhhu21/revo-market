@@ -1,10 +1,12 @@
 package com.revo.backend.order.dto;
 
 import com.revo.backend.order.entity.CodStatus;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -20,6 +22,9 @@ public record OrderDetailResponse(
         PaymentMethod paymentMethod,
         Long shippingFee,
         Long codAmount,
+        BigDecimal platformFeeRate,
+        Long platformFeeAmount,
+        Long sellerPayoutAmount,
 
         OrderStatus status,
         CodStatus codStatus,
@@ -33,6 +38,7 @@ public record OrderDetailResponse(
         OffsetDateTime completedAt,
 
         OffsetDateTime canceledAt,
+        OrderCancelCode cancelCode,
         String cancelReason,
         CancelActor canceledBy,
 

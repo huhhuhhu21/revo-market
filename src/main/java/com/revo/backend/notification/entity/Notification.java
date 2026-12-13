@@ -3,7 +3,10 @@ package com.revo.backend.notification.entity;
 import com.revo.backend.auth.entity.User;
 import jakarta.persistence.*;
 
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Entity
 @Table(name = "notifications")
@@ -324,21 +327,33 @@ public class Notification {
 
     public static Notification codSettled(
             User seller,
-            Long orderId
+            Long orderId,
+            Long sellerPayoutAmount,
+            Long platformFeeAmount
     ) {
         Notification notification = new Notification();
 
         notification.user = seller;
         notification.type = "COD_SETTLED";
 
+        long payout = sellerPayoutAmount == null ? 0L : sellerPayoutAmount;
+        long fee = platformFeeAmount == null ? 0L : platformFeeAmount;
         notification.content =
-                "COD của đơn hàng đã được hệ thống "
-                        + "quyết toán cho bạn (mô phỏng).";
+                "COD của đơn hàng đã được hệ thống quyết toán (mô phỏng): "
+                        + "bạn thực nhận " + formatVnd(payout)
+                        + " (đã trừ phí sàn " + formatVnd(fee) + ").";
 
         notification.refType = "ORDER";
         notification.refId = orderId;
 
         return notification;
+    }
+
+    private static String formatVnd(long amount) {
+        DecimalFormatSymbols symbols = new DecimalFormatSymbols(Locale.ROOT);
+        symbols.setGroupingSeparator('.');
+        DecimalFormat formatter = new DecimalFormat("#,###", symbols);
+        return formatter.format(amount) + " VND";
     }
 
     public static Notification listingAdminHidden(

@@ -7,6 +7,7 @@ import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
@@ -86,7 +87,7 @@ public class PaymentExpirationService {
             );
         }
 
-        order.cancelBeforePickup(null, CANCEL_REASON, now);
+        order.cancelBeforePickup(null, OrderCancelCode.PAYMENT_EXPIRED, CANCEL_REASON, now);
         listing.releaseAfterCancellation();
 
         orderRepository.saveAndFlush(order);

@@ -21,6 +21,7 @@ import com.revo.backend.notification.repository.NotificationRepository;
 
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
@@ -184,7 +185,7 @@ public class AdminRestrictionService {
                 }
 
                 boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
-                order.cancelBeforePickup(null, SYSTEM_REASON, now);
+                order.cancelBeforePickup(null, OrderCancelCode.USER_RESTRICTED, SYSTEM_REASON, now);
                 listing.releaseAfterCancellation();
                 orderRepository.saveAndFlush(order);
                 listingRepository.saveAndFlush(listing);
@@ -235,13 +236,13 @@ public class AdminRestrictionService {
                         .findCancellationRequests(orderId)
                         .isEmpty();
                 if (!alreadyRequested) {
-                    int first = orderRepository.appendShippingEvent(
+                    int first = orderRepository.appendCancelRequestedEvent(
                             orderId,
-                            "CANCEL_REQUESTED",
                             isoAt,
                             "SYSTEM",
                             null,
                             SYSTEM_REASON,
+                            OrderCancelCode.USER_RESTRICTED.name(),
                             now
                     );
                     int second = orderRepository.appendShippingEvent(

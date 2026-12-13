@@ -26,6 +26,9 @@ public class PurchaseRequest {
     @Column(name = "offered_price", nullable = false)
     private Long offeredPrice;
 
+    @Column(name = "shipping_fee", nullable = false)
+    private Long shippingFee = 0L;
+
     @Column(name = "recipient_name", nullable = false, length = 120)
     private String recipientName;
 
@@ -70,6 +73,7 @@ public class PurchaseRequest {
             ProductListing listing,
             User buyer,
             long offeredPrice,
+            long shippingFee,
             String recipientName,
             String recipientPhone,
             String deliveryAddressLine,
@@ -81,10 +85,14 @@ public class PurchaseRequest {
             PaymentMethod paymentMethod
 
     ) {
+        if (shippingFee < 0) {
+            throw new IllegalArgumentException("shippingFee must be >= 0, got: " + shippingFee);
+        }
         PurchaseRequest request = new PurchaseRequest();
         request.listing = listing;
         request.buyer = buyer;
         request.offeredPrice = offeredPrice;
+        request.shippingFee = shippingFee;
         request.recipientName = recipientName;
         request.recipientPhone = recipientPhone;
         request.deliveryAddressLine = deliveryAddressLine;
@@ -106,6 +114,7 @@ public class PurchaseRequest {
     public ProductListing getListing() { return listing; }
     public User getBuyer() { return buyer; }
     public Long getOfferedPrice() { return offeredPrice; }
+    public Long getShippingFee() { return shippingFee; }
     public String getRecipientName() { return recipientName; }
     public String getRecipientPhone() { return recipientPhone; }
     public String getDeliveryAddressLine() { return deliveryAddressLine; }

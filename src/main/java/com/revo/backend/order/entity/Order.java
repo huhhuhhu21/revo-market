@@ -2,10 +2,13 @@ package com.revo.backend.order.entity;
 
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.listing.entity.ProductListing;
+import com.revo.backend.order.service.PlatformFeeService;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import jakarta.persistence.*;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 @Entity
 @Table(name = "orders")
@@ -36,6 +39,15 @@ public class Order {
 
     @Column(name = "shipping_fee", nullable = false)
     private Long shippingFee;
+
+    @Column(name = "platform_fee_rate", nullable = false, precision = 5, scale = 2)
+    private BigDecimal platformFeeRate = BigDecimal.ZERO.setScale(2);
+
+    @Column(name = "platform_fee_amount", nullable = false)
+    private Long platformFeeAmount = 0L;
+
+    @Column(name = "seller_payout_amount", nullable = false)
+    private Long sellerPayoutAmount = 0L;
 
     @Column(name = "cod_amount", nullable = false)
     private Long codAmount;
@@ -81,6 +93,10 @@ public class Order {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "canceled_by")
     private User canceledBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancel_code", length = 32)
+    private OrderCancelCode cancelCode;
 
     @Column(name = "cancel_reason", columnDefinition = "TEXT")
     private String cancelReason;
@@ -130,6 +146,18 @@ public class Order {
         return shippingFee;
     }
 
+    public BigDecimal getPlatformFeeRate() {
+        return platformFeeRate;
+    }
+
+    public Long getPlatformFeeAmount() {
+        return platformFeeAmount;
+    }
+
+    public Long getSellerPayoutAmount() {
+        return sellerPayoutAmount;
+    }
+
     public Long getCodAmount() {
         return codAmount;
     }
@@ -168,6 +196,10 @@ public class Order {
 
     public User getCanceledBy() {
         return canceledBy;
+    }
+
+    public OrderCancelCode getCancelCode() {
+        return cancelCode;
     }
 
     public String getCancelReason() {
@@ -220,9 +252,16 @@ public class Order {
     public static Order fromAcceptedRequest(
             PurchaseRequest request,
             User seller,
+            PlatformFeeService.PlatformFeeBreakdown fee,
             LocalDateTime now,
             long paymentMinutes
     ) {
+        Objects.requireNonNull(fee, "platform fee breakdown must not be null");
+        long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+        if (shippingFee < 0L) {
+            throw new IllegalStateException("PurchaseRequest shippingFee must be >= 0");
+        }
+
         Order order = new Order();
         order.purchaseRequest = request;
         order.listing = request.getListing();
@@ -230,8 +269,11 @@ public class Order {
         order.seller = seller;
         order.transactionPrice = request.getOfferedPrice();
         order.paymentMethod = request.getPaymentMethod();
-        order.shippingFee = 0L;
-        order.codAmount = request.getOfferedPrice();
+        order.shippingFee = shippingFee;
+        order.codAmount = Math.addExact(request.getOfferedPrice(), order.shippingFee);
+        order.platformFeeRate = fee.ratePercent();
+        order.platformFeeAmount = fee.feeAmount();
+        order.sellerPayoutAmount = fee.sellerPayoutAmount();
         order.recipientName = request.getRecipientName();
         order.recipientPhone = request.getRecipientPhone();
         order.deliveryAddressLine = request.getDeliveryAddressLine();
@@ -262,7 +304,13 @@ public class Order {
         this.updatedAt = now;
     }
 
-    public void cancelBeforePickup(User actor, String reason, LocalDateTime now) {
+    public void cancelBeforePickup(
+            User actor,
+            OrderCancelCode cancelCode,
+            String reason,
+            LocalDateTime now
+    ) {
+        Objects.requireNonNull(cancelCode, "cancelCode must not be null");
         boolean validPendingPayment = status == OrderStatus.PENDING_PAYMENT
                 && paymentMethod == PaymentMethod.ONLINE
                 && codStatus == CodStatus.NOT_COLLECTED
@@ -283,6 +331,7 @@ public class Order {
             this.codStatus = CodStatus.NO_COLLECTION;
         }
         this.canceledBy = actor;
+        this.cancelCode = cancelCode;
         this.cancelReason = reason;
         this.canceledAt = now;
         this.updatedAt = now;
@@ -369,9 +418,11 @@ public class Order {
 
     public void completeReturnShippingCancellation(
             User cancellationActor,
+            OrderCancelCode cancelCode,
             String reason,
             LocalDateTime recordedAt
     ) {
+        Objects.requireNonNull(cancelCode, "cancelCode must not be null");
         boolean validCod = (paymentMethod == PaymentMethod.COD
                 && codStatus == CodStatus.NOT_COLLECTED && codCollectedAt == null)
                 || (paymentMethod == PaymentMethod.ONLINE
@@ -393,6 +444,7 @@ public class Order {
         }
 
         this.canceledBy = cancellationActor;
+        this.cancelCode = cancelCode;
         this.cancelReason = reason;
         this.canceledAt = recordedAt;
         this.updatedAt = recordedAt;

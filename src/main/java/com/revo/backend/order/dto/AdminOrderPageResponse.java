@@ -5,6 +5,7 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -24,6 +25,11 @@ public record AdminOrderPageResponse(
             CodStatus codStatus,
             PaymentMethod paymentMethod,
             Long transactionPrice,
+            Long shippingFee,
+            Long codAmount,
+            BigDecimal platformFeeRate,
+            Long platformFeeAmount,
+            Long sellerPayoutAmount,
             OffsetDateTime pickedUpAt,
             OffsetDateTime deliveredAt,
             boolean hasCancellationPending,

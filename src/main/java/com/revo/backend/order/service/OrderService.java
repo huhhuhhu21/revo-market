@@ -10,6 +10,7 @@ import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.order.dto.OrderCardResponse;
 import com.revo.backend.order.dto.OrderPageResponse;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.PaymentMethod;
@@ -185,6 +186,11 @@ public class OrderService {
                             buildListingRef(order, isBuyer, false),
                             roleInOrder,
                             order.getTransactionPrice(),
+                            order.getShippingFee(),
+                            order.getCodAmount(),
+                            order.getPlatformFeeRate(),
+                            order.getPlatformFeeAmount(),
+                            order.getSellerPayoutAmount(),
                             order.getPaymentMethod(),
                             order.getStatus(),
                             order.getCodStatus(),
@@ -533,6 +539,9 @@ public class OrderService {
                 order.getPaymentMethod(),
                 order.getShippingFee(),
                 order.getCodAmount(),
+                order.getPlatformFeeRate(),
+                order.getPlatformFeeAmount(),
+                order.getSellerPayoutAmount(),
                 order.getStatus(),
                 order.getCodStatus(),
                 new PurchaseRequestResponse.DeliveryContact(
@@ -548,6 +557,7 @@ public class OrderService {
                 utc(order.getDeliveredAt()),
                 utc(order.getCompletedAt()),
                 utc(order.getCanceledAt()),
+                order.getCancelCode(),
                 order.getCancelReason(),
                 canceledBy,
                 utc(order.getCodCollectedAt()),
@@ -750,7 +760,10 @@ public class OrderService {
             }
 
             boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
-            order.cancelBeforePickup(actor, reason, now);
+            OrderCancelCode cancelCode = isBuyer
+                    ? OrderCancelCode.BUYER_CANCEL_BEFORE_PICKUP
+                    : OrderCancelCode.SELLER_CANCEL_BEFORE_PICKUP;
+            order.cancelBeforePickup(actor, cancelCode, reason, now);
             listing.releaseAfterCancellation();
 
             orderRepository.saveAndFlush(order);
@@ -830,14 +843,20 @@ public class OrderService {
             OffsetDateTime requestedAt =
                     now.atOffset(ZoneOffset.UTC);
 
-            appendCancelEvent(
+            int updated = orderRepository.appendCancelRequestedEvent(
                     orderId,
-                    "CANCEL_REQUESTED",
+                    requestedAt.toString(),
                     "BUYER",
                     currentUserId,
                     reason,
+                    OrderCancelCode.BUYER_CANCEL_IN_TRANSIT.name(),
                     now
             );
+            if (updated != 1) {
+                throw new IllegalStateException(
+                        "Could not append cancel request event: " + orderId
+                );
+            }
 
             notificationRepository.save(
                     Notification.orderCancellation(

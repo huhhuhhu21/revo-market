@@ -11,6 +11,7 @@ import com.revo.backend.notification.repository.NotificationRepository;
 
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
@@ -110,6 +111,7 @@ public class PickupExpirationService {
         boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.cancelBeforePickup(
                 null,
+                OrderCancelCode.PICKUP_EXPIRED,
                 cancelReason,
                 now
         );

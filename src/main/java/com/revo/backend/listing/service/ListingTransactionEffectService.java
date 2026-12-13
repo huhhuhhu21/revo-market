@@ -10,6 +10,7 @@ import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
@@ -129,6 +130,7 @@ public class ListingTransactionEffectService {
                 // Chưa tiếp nhận: hủy ngay (đơn ONLINE đã HELD sẽ tự chuyển REFUNDED).
                 order.cancelBeforePickup(
                         null,
+                        OrderCancelCode.ADMIN_HIDE,
                         reason,
                         now
                 );
@@ -204,13 +206,13 @@ public class ListingTransactionEffectService {
 
                 if (!alreadyRequested) {
 
-                    int a = orderRepository.appendShippingEvent(
+                    int a = orderRepository.appendCancelRequestedEvent(
                             order.getId(),
-                            "CANCEL_REQUESTED",
                             isoAt,
                             "SYSTEM",
                             null,
                             reason,
+                            OrderCancelCode.ADMIN_HIDE.name(),
                             now
                     );
 

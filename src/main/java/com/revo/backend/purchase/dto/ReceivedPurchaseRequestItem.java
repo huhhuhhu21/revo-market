@@ -9,6 +9,8 @@ public record ReceivedPurchaseRequestItem(
         PurchaseRequestResponse.ListingRef listing,
         PurchaseRequestResponse.Party buyer,
         Long offeredPrice,
+        Long shippingFee,
+        Long totalAmount,
         PaymentMethod paymentMethod,
         PurchaseRequestStatus status,
         OffsetDateTime createdAt,

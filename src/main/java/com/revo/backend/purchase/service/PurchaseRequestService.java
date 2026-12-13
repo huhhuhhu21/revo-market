@@ -10,10 +10,12 @@ import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.location.entity.ServiceWard;
 import com.revo.backend.location.service.LocationService;
+import com.revo.backend.location.service.ShippingFeeService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
+import com.revo.backend.order.service.PlatformFeeService;
 import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 import com.revo.backend.purchase.dto.ReceivedPurchaseRequestPage;
@@ -60,6 +62,8 @@ public class PurchaseRequestService {
     private final OrderRepository orderRepository;
     private final OrderTimeoutConfig timeoutConfig;
     private final LocationService locationService;
+    private final ShippingFeeService shippingFeeService;
+    private final PlatformFeeService platformFeeService;
 
     public PurchaseRequestService(
             UserRepository userRepository,
@@ -68,7 +72,9 @@ public class PurchaseRequestService {
             NotificationRepository notificationRepository,
             OrderRepository orderRepository,
             OrderTimeoutConfig orderTimeoutConfig,
-            LocationService locationService
+            LocationService locationService,
+            ShippingFeeService shippingFeeService,
+            PlatformFeeService platformFeeService
     ) {
         this.userRepository = userRepository;
         this.listingRepository = listingRepository;
@@ -77,6 +83,8 @@ public class PurchaseRequestService {
         this.orderRepository = orderRepository;
         this.timeoutConfig = orderTimeoutConfig;
         this.locationService = locationService;
+        this.shippingFeeService = shippingFeeService;
+        this.platformFeeService = platformFeeService;
 
     }
 
@@ -184,10 +192,26 @@ public class PurchaseRequestService {
                 ? PaymentMethod.COD
                 : input.paymentMethod();
 
+        // Tính phí giao hàng dựa trên địa giới bài đăng (không lọc active cho bài cũ) và địa giới nhận hàng đã xác thực.
+        ServiceWard fromWard = locationService.resolveWardForShipping(
+                listing.getProvince(),
+                listing.getWard()
+        );
+        long shippingFee = shippingFeeService.calculateFee(fromWard, canonicalDeliveryWard);
+
+        // Chặn tràn số nguyên cho totalAmount và vnp_Amount (totalAmount * 100) trước khi lưu.
+        try {
+            long totalAmount = Math.addExact(input.offeredPrice(), shippingFee);
+            Math.multiplyExact(totalAmount, 100L);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
         PurchaseRequest request = PurchaseRequest.create(
                 listing,
                 buyer,
                 input.offeredPrice(),
+                shippingFee,
                 recipientName,
                 recipientPhone,
                 addressLine,
@@ -299,11 +323,15 @@ public class PurchaseRequestService {
         for (PurchaseRequest request : requests) {
             PurchaseRequestStatus effective = effectiveStatus(request, now);
             OrderLink orderLink = orderLinks.get(request.getId());
+            long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+            long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
 
             result.add(new SentPurchaseRequestItem(
                     request.getId(),
                     listingRefForBuyer(request, orderLink),
                     request.getOfferedPrice(),
+                    shippingFee,
+                    totalAmount,
                     request.getPaymentMethod(),
                     effective,
                     request.getCreatedAt().atOffset(ZoneOffset.UTC),
@@ -381,6 +409,8 @@ public class PurchaseRequestService {
             OrderLink orderLink = orderLinks.get(request.getId());
 
             boolean detailAccessible = !listing.isDeleted();
+            long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+            long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
 
             result.add(new ReceivedPurchaseRequestItem(
                     request.getId(),
@@ -394,6 +424,8 @@ public class PurchaseRequestService {
                             buyer.getFullName()
                     ),
                     request.getOfferedPrice(),
+                    shippingFee,
+                    totalAmount,
                     request.getPaymentMethod(),
                     effective,
                     request.getCreatedAt().atOffset(ZoneOffset.UTC),
@@ -638,6 +670,8 @@ public class PurchaseRequestService {
                 isBuyer && pending;
 
         // 8. Trả DTO đầy đủ.
+        long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+        long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
         return new PurchaseRequestResponse(
                 request.getId(),
 
@@ -654,6 +688,8 @@ public class PurchaseRequestService {
                 ),
 
                 request.getOfferedPrice(),
+                shippingFee,
+                totalAmount,
                 request.getPaymentMethod(),
                 request.getNote(),
                 status,
@@ -852,10 +888,13 @@ public class PurchaseRequestService {
         request.accept(now);
         listing.markInTransaction();
 
-        // 12. Tạo đơn với giá và địa chỉ cố định từ yêu cầu.
+        // 12. Tạo đơn với giá, phí ship và phí sàn cố định tại thời điểm chấp nhận.
+        PlatformFeeService.PlatformFeeBreakdown platformFee =
+                platformFeeService.calculate(request.getOfferedPrice());
         Order newOrder = Order.fromAcceptedRequest(
                 request,
                 seller,
+                platformFee,
                 now,
                 timeoutConfig.getPaymentMinutes()
         );
@@ -983,6 +1022,9 @@ public class PurchaseRequestService {
                         order.getTransactionPrice(),
                         order.getShippingFee(),
                         order.getCodAmount(),
+                        order.getPlatformFeeRate(),
+                        order.getPlatformFeeAmount(),
+                        order.getSellerPayoutAmount(),
                         createdAt.atOffset(ZoneOffset.UTC),
                         pickupDeadline,
                         paymentExpiresAt

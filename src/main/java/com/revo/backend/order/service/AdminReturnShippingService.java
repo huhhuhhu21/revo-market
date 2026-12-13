@@ -15,6 +15,7 @@ import com.revo.backend.order.dto.AdminReturnShippingResponse;
 import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
@@ -199,6 +200,11 @@ public class AdminReturnShippingService {
                         ? number.longValue()
                         : null;
 
+        String rawCancelCode =
+                cancellation.length > 5 && cancellation[5] != null
+                        ? cancellation[5].toString()
+                        : null;
+
         boolean buyerRequested =
                 "BUYER".equals(actorType)
                         && order.getBuyer().getId().equals(originalActorId);
@@ -280,9 +286,11 @@ public class AdminReturnShippingService {
         }
 
         // 14. Cập nhật đơn và giải phóng bài.
+        OrderCancelCode cancelCode = resolveCancelCode(rawCancelCode, actorType, cancelReason);
         boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.completeReturnShippingCancellation(
                 cancellationActor,
+                cancelCode,
                 cancelReason,
                 recordedAt
         );
@@ -422,6 +430,35 @@ public class AdminReturnShippingService {
 
                 timeline
         );
+    }
+
+    /**
+     * Xác định cancel_code khi hoàn tất chuyển hoàn:
+     * Ưu tiên trường 'cancel_code' lưu trong sự kiện CANCEL_REQUESTED;
+     * nếu sự kiện cũ chưa có trường này thì fallback theo actor_type và cancel_reason.
+     */
+    private static OrderCancelCode resolveCancelCode(
+            String rawCancelCode,
+            String actorType,
+            String cancelReason
+    ) {
+        if (rawCancelCode != null && !rawCancelCode.isBlank()) {
+            try {
+                return OrderCancelCode.valueOf(rawCancelCode.trim());
+            } catch (IllegalArgumentException ignored) {
+                // Fallback theo actor_type nếu dữ liệu JSON cũ chứa giá trị không hợp lệ.
+            }
+        }
+        if ("BUYER".equals(actorType)) {
+            return OrderCancelCode.BUYER_CANCEL_IN_TRANSIT;
+        }
+        if ("ADMIN".equals(actorType)) {
+            return OrderCancelCode.DELIVERY_FAILED;
+        }
+        if (cancelReason != null && cancelReason.contains("ADMIN ẩn")) {
+            return OrderCancelCode.ADMIN_HIDE;
+        }
+        return OrderCancelCode.USER_RESTRICTED;
     }
 
     private static Long parseOrderId(String raw) {

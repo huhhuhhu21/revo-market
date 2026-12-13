@@ -64,7 +64,7 @@ public class PaymentTransaction {
         tx.order = order;
         tx.txnRef = txnRef;
         tx.provider = "VNPAY";
-        tx.amount = order.getTransactionPrice();
+        tx.amount = order.getCodAmount();
         tx.status = Status.PENDING;
         tx.expiresAt = expiresAt;
         return tx;

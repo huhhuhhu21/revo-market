@@ -214,6 +214,36 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             shipping_history,
             '$',
             JSON_OBJECT(
+                'event_type', 'CANCEL_REQUESTED',
+                'actual_at', :isoAt,
+                'recorded_at', :isoAt,
+                'actor_type', :actorType,
+                'actor_user_id', :actorUserId,
+                'admin_id', NULL,
+                'cancel_code', :cancelCode,
+                'reason', :reason
+            )
+        ),
+        updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendCancelRequestedEvent(
+            @Param("orderId") Long orderId,
+            @Param("isoAt") String isoAt,
+            @Param("actorType") String actorType,
+            @Param("actorUserId") Long actorUserId,
+            @Param("reason") String reason,
+            @Param("cancelCode") String cancelCode,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+            shipping_history,
+            '$',
+            JSON_OBJECT(
                 'event_type', :eventType,
                 'actual_at', :isoAt,
                 'recorded_at', :isoAt,
@@ -485,7 +515,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      jt.actor_user_id,
      jt.reason,
      COALESCE(jt.actual_at, jt.recorded_at),
-     jt.admin_id
+     jt.admin_id,
+     jt.cancel_code
     FROM orders o
     JOIN JSON_TABLE(
      o.shipping_history,
@@ -498,7 +529,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       reason VARCHAR(2000) PATH '$.reason',
       actual_at VARCHAR(48) PATH '$.actual_at',
       recorded_at VARCHAR(48) PATH '$.recorded_at',
-      admin_id BIGINT PATH '$.admin_id'
+      admin_id BIGINT PATH '$.admin_id',
+      cancel_code VARCHAR(32) PATH '$.cancel_code'
      )
     ) jt
     WHERE o.id = :orderId
@@ -747,7 +779,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'admin_id', NULL,
             'actor_user_id', NULL,
             'seller_id', :sellerId,
-            'amount', :codAmount
+            'amount', :codAmount,
+            'platform_fee_amount', :platformFeeAmount,
+            'seller_payout_amount', :sellerPayoutAmount
         )
     ),
     updated_at = :now
@@ -757,6 +791,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("orderId") Long orderId,
             @Param("sellerId") Long sellerId,
             @Param("codAmount") Long codAmount,
+            @Param("platformFeeAmount") Long platformFeeAmount,
+            @Param("sellerPayoutAmount") Long sellerPayoutAmount,
             @Param("isoAt") String isoAt,
             @Param("now") LocalDateTime now
     );
@@ -808,6 +844,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       'actor_type', 'ADMIN',
       'admin_id', :adminId,
       'actor_user_id', NULL,
+      'cancel_code', 'DELIVERY_FAILED',
       'reason', :reason
      )
     ),

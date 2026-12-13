@@ -14,6 +14,8 @@ public record PurchaseRequestResponse(
         Party buyer,
         Party seller,
         Long offeredPrice,
+        Long shippingFee,
+        Long totalAmount,
         PaymentMethod paymentMethod,
         String note,
         PurchaseRequestStatus status,
@@ -40,12 +42,16 @@ public record PurchaseRequestResponse(
         var listing = request.getListing();
         var buyer = request.getBuyer();
         var seller = listing.getSeller();
+        long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+        long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
         return new PurchaseRequestResponse(
                 request.getId(),
                 new ListingRef(listing.getId(), listing.getTitle(), true),
                 new Party(buyer.getId(), buyer.getFullName()),
                 new Party(seller.getId(), seller.getFullName()),
                 request.getOfferedPrice(),
+                shippingFee,
+                totalAmount,
                 request.getPaymentMethod(),
                 request.getNote(),
                 request.getStatus(),

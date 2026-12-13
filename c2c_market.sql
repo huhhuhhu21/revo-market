@@ -205,6 +205,9 @@ CREATE TABLE `orders` (
   `seller_id` bigint unsigned NOT NULL,
   `transaction_price` bigint unsigned NOT NULL,
   `shipping_fee` bigint unsigned NOT NULL DEFAULT '0',
+  `platform_fee_rate` decimal(5,2) NOT NULL DEFAULT '0.00',
+  `platform_fee_amount` bigint unsigned NOT NULL DEFAULT '0',
+  `seller_payout_amount` bigint unsigned NOT NULL DEFAULT '0',
   `recipient_name` varchar(120) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `delivery_ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `delivery_province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -217,6 +220,7 @@ CREATE TABLE `orders` (
   `delivered_at` datetime(3) DEFAULT NULL COMMENT 'Actual delivery time',
   `completed_at` datetime(3) DEFAULT NULL,
   `canceled_by` bigint unsigned DEFAULT NULL COMMENT 'NULL = canceled automatically by the system',
+  `cancel_code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `cancel_reason` text COLLATE utf8mb4_0900_as_ci,
   `canceled_at` datetime(3) DEFAULT NULL,
   `cod_collected_at` datetime(3) DEFAULT NULL,
@@ -238,11 +242,14 @@ CREATE TABLE `orders` (
   KEY `idx_orders_status` (`status`,`created_at`),
   KEY `idx_orders_cod` (`cod_status`,`delivered_at`),
   KEY `idx_orders_canceled_by` (`canceled_by`),
+  KEY `idx_orders_seller_status` (`seller_id`,`status`,`cancel_code`),
+  KEY `idx_orders_buyer_status` (`buyer_id`,`status`,`cancel_code`),
   CONSTRAINT `fk_orders_buyer` FOREIGN KEY (`buyer_id`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_orders_cancel_actor` FOREIGN KEY (`canceled_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_orders_listing` FOREIGN KEY (`listing_id`) REFERENCES `product_listings` (`id`),
   CONSTRAINT `fk_orders_request` FOREIGN KEY (`purchase_request_id`) REFERENCES `purchase_requests` (`id`),
   CONSTRAINT `fk_orders_seller` FOREIGN KEY (`seller_id`) REFERENCES `users` (`id`),
+  CONSTRAINT `chk_orders_cancel_code` CHECK (((`cancel_code` is null) or (`cancel_code` in (_utf8mb4'BUYER_CANCEL_BEFORE_PICKUP',_utf8mb4'SELLER_CANCEL_BEFORE_PICKUP',_utf8mb4'BUYER_CANCEL_IN_TRANSIT',_utf8mb4'PAYMENT_EXPIRED',_utf8mb4'PICKUP_EXPIRED',_utf8mb4'DELIVERY_FAILED',_utf8mb4'ADMIN_HIDE',_utf8mb4'USER_RESTRICTED')))),
   CONSTRAINT `chk_orders_canceled_at` CHECK (((`status` <> _utf8mb4'CANCELED') or (`canceled_at` is not null))),
   CONSTRAINT `chk_orders_canceled_cod` CHECK (((`status` <> _utf8mb4'CANCELED') or (`cod_status` in (_utf8mb4'NO_COLLECTION',_utf8mb4'REFUNDED')))),
   CONSTRAINT `chk_orders_cod_amount` CHECK ((`cod_amount` = (`transaction_price` + `shipping_fee`))),
@@ -253,9 +260,12 @@ CREATE TABLE `orders` (
   CONSTRAINT `chk_orders_no_double_cod` CHECK (((`cod_settled_at` is null) or (`cod_refunded_at` is null))),
   CONSTRAINT `chk_orders_payment_method` CHECK ((`payment_method` in (_utf8mb4'COD',_utf8mb4'ONLINE'))),
   CONSTRAINT `chk_orders_pending_payment` CHECK (((`status` <> _utf8mb4'PENDING_PAYMENT') or ((`payment_method` = _utf8mb4'ONLINE') and (`payment_expires_at` is not null) and (`cod_status` = _utf8mb4'NOT_COLLECTED')))),
+  CONSTRAINT `chk_orders_platform_fee_amount` CHECK ((`platform_fee_amount` <= `transaction_price`)),
+  CONSTRAINT `chk_orders_platform_fee_rate` CHECK (((`platform_fee_rate` >= 0.00) and (`platform_fee_rate` <= 100.00))),
   CONSTRAINT `chk_orders_price` CHECK ((`transaction_price` > 0)),
   CONSTRAINT `chk_orders_returned_cod` CHECK (((`status` <> _utf8mb4'RETURNED') or (`cod_status` = _utf8mb4'REFUNDED'))),
-  CONSTRAINT `chk_orders_shipping_fee` CHECK ((`shipping_fee` = 0)),
+  CONSTRAINT `chk_orders_seller_payout` CHECK ((`seller_payout_amount` = (`transaction_price` - `platform_fee_amount`))),
+  CONSTRAINT `chk_orders_shipping_fee` CHECK ((`shipping_fee` >= 0)),
   CONSTRAINT `chk_orders_status` CHECK ((`status` in (_utf8mb4'PENDING_PAYMENT',_utf8mb4'PENDING_PICKUP',_utf8mb4'IN_TRANSIT',_utf8mb4'DELIVERED',_utf8mb4'COMPLETED',_utf8mb4'CANCELED',_utf8mb4'RETURNED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=38 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -366,6 +376,7 @@ CREATE TABLE `purchase_requests` (
   `listing_id` bigint unsigned NOT NULL,
   `buyer_id` bigint unsigned NOT NULL,
   `offered_price` bigint unsigned NOT NULL,
+  `shipping_fee` bigint unsigned NOT NULL DEFAULT '0',
   `recipient_name` varchar(120) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `recipient_phone` varchar(20) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `delivery_address_line` varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -388,6 +399,7 @@ CREATE TABLE `purchase_requests` (
   CONSTRAINT `chk_requests_expiry` CHECK ((`expires_at` > `created_at`)),
   CONSTRAINT `chk_requests_payment_method` CHECK ((`payment_method` in (_utf8mb4'COD',_utf8mb4'ONLINE'))),
   CONSTRAINT `chk_requests_price` CHECK ((`offered_price` > 0)),
+  CONSTRAINT `chk_requests_shipping_fee` CHECK ((`shipping_fee` >= 0)),
   CONSTRAINT `chk_requests_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'ACCEPTED',_utf8mb4'REJECTED',_utf8mb4'EXPIRED',_utf8mb4'ENDED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=63 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -573,4 +585,4 @@ CREATE TABLE `users` (
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-12-13 13:53:47
+-- Dump completed on 2026-12-13 14:17:05

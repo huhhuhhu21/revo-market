@@ -8,6 +8,8 @@ public record SentPurchaseRequestItem(
         Long id,
         PurchaseRequestResponse.ListingRef listing,
         Long offeredPrice,
+        Long shippingFee,
+        Long totalAmount,
         PaymentMethod paymentMethod,
         PurchaseRequestStatus status,
         OffsetDateTime createdAt,
