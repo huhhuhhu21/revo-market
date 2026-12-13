@@ -63,7 +63,15 @@ public class AdminStatisticsRepository {
     COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN 1 ELSE 0 END), 0),
     COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN cod_amount ELSE 0 END), 0),
     COALESCE(SUM(CASE WHEN cod_status = 'REFUNDED' THEN 1 ELSE 0 END), 0),
-    COALESCE(SUM(CASE WHEN cod_status = 'REFUNDED' THEN cod_amount ELSE 0 END), 0)
+    COALESCE(SUM(CASE WHEN cod_status = 'REFUNDED' THEN cod_amount ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN transaction_price ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN platform_fee_amount ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN shipping_fee ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'SETTLED' THEN seller_payout_amount ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'HELD' THEN transaction_price ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'HELD' THEN platform_fee_amount ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'HELD' THEN shipping_fee ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN cod_status = 'HELD' THEN seller_payout_amount ELSE 0 END), 0)
    FROM orders
    """).getSingleResult();
 
@@ -77,7 +85,15 @@ public class AdminStatisticsRepository {
                 toLong(row[6]),
                 toLong(row[7]),
                 toLong(row[8]),
-                toLong(row[9])
+                toLong(row[9]),
+                toLong(row[10]),
+                toLong(row[11]),
+                toLong(row[12]),
+                toLong(row[13]),
+                toLong(row[14]),
+                toLong(row[15]),
+                toLong(row[16]),
+                toLong(row[17])
         );
     }
 
@@ -105,6 +121,14 @@ public class AdminStatisticsRepository {
             long codSettledCount,
             long codSettledAmount,
             long codRefundedCount,
-            long codRefundedAmount
+            long codRefundedAmount,
+            long settledGmvVnd,
+            long settledPlatformFeeVnd,
+            long settledShippingFeeVnd,
+            long settledSellerPayoutVnd,
+            long heldGmvVnd,
+            long heldPlatformFeeVnd,
+            long heldShippingFeeVnd,
+            long heldSellerPayoutVnd
     ) {}
 }

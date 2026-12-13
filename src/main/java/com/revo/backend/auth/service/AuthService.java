@@ -12,6 +12,7 @@ import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.location.entity.ServiceWard;
 import com.revo.backend.location.service.LocationService;
+import com.revo.backend.order.repository.OrderRepository;
 
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
@@ -74,6 +75,7 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final ChatWebSocketHandler chatWebSocketHandler;
     private final LocationService locationService;
+    private final OrderRepository orderRepository;
 
     public AuthService(
             UserRepository userRepository,
@@ -84,7 +86,8 @@ public class AuthService {
             RefreshTokenRepository refreshTokenRepository,
             EntityManager entityManager,
             ChatWebSocketHandler chatWebSocketHandler,
-            LocationService locationService
+            LocationService locationService,
+            OrderRepository orderRepository
     ) {
         this.userRepository = userRepository;
         this.otpCodeRepository = otpCodeRepository;
@@ -100,6 +103,7 @@ public class AuthService {
         this.entityManager = entityManager;
         this.chatWebSocketHandler = chatWebSocketHandler;
         this.locationService = locationService;
+        this.orderRepository = orderRepository;
     }
 
     @Transactional
@@ -1137,11 +1141,25 @@ public class AuthService {
             );
         }
 
+        OrderRepository.UserReputationCounts counts =
+                orderRepository.findUserReputationCounts(user.getId());
+
+        PublicUserProfileResponse.ReputationSummary reputation =
+                PublicUserProfileResponse.ReputationSummary.fromCounts(
+                        counts.completedSalesCount(),
+                        counts.returnedSalesCount(),
+                        counts.sellerFaultCanceledCount(),
+                        counts.completedPurchasesCount(),
+                        counts.deliveryFailedCount(),
+                        counts.buyerFaultCanceledCount()
+                );
+
         return new PublicUserProfileResponse(
                 user.getId(),
                 user.getFullName(),
                 user.getAvatarUrl(),
-                user.getCreatedAt().atOffset(ZoneOffset.UTC)
+                user.getCreatedAt().atOffset(ZoneOffset.UTC),
+                reputation
         );
     }
 

@@ -96,6 +96,26 @@ public class AdminStatisticsService {
                                 orders.codRefundedCount(),
                                 orders.codRefundedAmount()
                         )
+                ),
+                new AdminStatisticsResponse.RevenueStats(
+                        new AdminStatisticsResponse.RecognizedRevenue(
+                                orders.codSettledCount(),
+                                orders.settledGmvVnd(),
+                                orders.settledPlatformFeeVnd(),
+                                orders.settledShippingFeeVnd(),
+                                orders.settledSellerPayoutVnd()
+                        ),
+                        new AdminStatisticsResponse.PendingSettlementRevenue(
+                                orders.codHeldCount(),
+                                orders.heldGmvVnd(),
+                                orders.heldPlatformFeeVnd(),
+                                orders.heldShippingFeeVnd(),
+                                orders.heldSellerPayoutVnd()
+                        ),
+                        new AdminStatisticsResponse.RefundedRevenue(
+                                orders.codRefundedCount(),
+                                orders.codRefundedAmount()
+                        )
                 )
         );
     }

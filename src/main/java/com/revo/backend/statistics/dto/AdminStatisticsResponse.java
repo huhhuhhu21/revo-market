@@ -6,7 +6,8 @@ public record AdminStatisticsResponse(
         UsersStats users,
         ListingsStats listings,
         OrdersStats orders,
-        CodStats cod
+        CodStats cod,
+        RevenueStats revenue
 ) {
     /**
      * Thống kê người dùng: chỉ tính tài khoản role USER đã xác minh (ACTIVE + RESTRICTED).
@@ -61,5 +62,38 @@ public record AdminStatisticsResponse(
     public record CodMetric(
             long orderCount,
             long amountVnd
+    ) {}
+
+    /**
+     * Thống kê doanh thu sàn theo trạng thái quyết toán COD:
+     * - recognized (SETTLED): đã quyết toán xong.
+     * - pendingSettlement (HELD): đang tạm giữ, chờ quyết toán.
+     * - refunded (REFUNDED): đã hoàn tiền cho người mua.
+     */
+    public record RevenueStats(
+            RecognizedRevenue recognized,
+            PendingSettlementRevenue pendingSettlement,
+            RefundedRevenue refunded
+    ) {}
+
+    public record RecognizedRevenue(
+            long orderCount,
+            long gmvVnd,
+            long platformFeeVnd,
+            long shippingFeeVnd,
+            long sellerPayoutVnd
+    ) {}
+
+    public record PendingSettlementRevenue(
+            long orderCount,
+            long gmvVnd,
+            long estimatedPlatformFeeVnd,
+            long shippingFeeVnd,
+            long estimatedSellerPayoutVnd
+    ) {}
+
+    public record RefundedRevenue(
+            long orderCount,
+            long refundedAmountVnd
     ) {}
 }

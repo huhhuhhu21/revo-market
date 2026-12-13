@@ -878,4 +878,66 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     default List<Long> findExpiredPaymentOrderIds(LocalDateTime now) {
         return findExpiredPaymentOrderIds(now, 0L);
     }
+
+    /**
+     * Tổng hợp chỉ số uy tín bán/mua của 1 user bằng đúng 1 truy vấn SQL,
+     * tận dụng covering index idx_orders_seller_status và idx_orders_buyer_status.
+     */
+    record UserReputationCounts(
+            long completedSalesCount,
+            long returnedSalesCount,
+            long sellerFaultCanceledCount,
+            long completedPurchasesCount,
+            long deliveryFailedCount,
+            long buyerFaultCanceledCount
+    ) {}
+
+    @Query(value = """
+    SELECT
+        s.completed_sales_count,
+        s.returned_sales_count,
+        s.seller_fault_canceled_count,
+        b.completed_purchases_count,
+        b.delivery_failed_count,
+        b.buyer_fault_canceled_count
+    FROM (
+        SELECT
+            COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed_sales_count,
+            COALESCE(SUM(CASE WHEN status = 'RETURNED' THEN 1 ELSE 0 END), 0) AS returned_sales_count,
+            COALESCE(SUM(CASE WHEN status = 'CANCELED'
+                              AND cancel_code IN ('SELLER_CANCEL_BEFORE_PICKUP', 'PICKUP_EXPIRED')
+                              THEN 1 ELSE 0 END), 0) AS seller_fault_canceled_count
+        FROM orders
+        WHERE seller_id = :userId
+    ) s
+    CROSS JOIN (
+        SELECT
+            COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed_purchases_count,
+            COALESCE(SUM(CASE WHEN status = 'CANCELED'
+                              AND cancel_code = 'DELIVERY_FAILED'
+                              THEN 1 ELSE 0 END), 0) AS delivery_failed_count,
+            COALESCE(SUM(CASE WHEN status = 'CANCELED'
+                              AND cancel_code IN ('DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
+                              THEN 1 ELSE 0 END), 0) AS buyer_fault_canceled_count
+        FROM orders
+        WHERE buyer_id = :userId
+    ) b
+    """, nativeQuery = true)
+    List<Object[]> findUserReputationRows(@Param("userId") Long userId);
+
+    default UserReputationCounts findUserReputationCounts(Long userId) {
+        List<Object[]> rows = findUserReputationRows(userId);
+        if (rows == null || rows.isEmpty()) {
+            return new UserReputationCounts(0L, 0L, 0L, 0L, 0L, 0L);
+        }
+        Object[] row = rows.get(0);
+        return new UserReputationCounts(
+                row[0] == null ? 0L : ((Number) row[0]).longValue(),
+                row[1] == null ? 0L : ((Number) row[1]).longValue(),
+                row[2] == null ? 0L : ((Number) row[2]).longValue(),
+                row[3] == null ? 0L : ((Number) row[3]).longValue(),
+                row[4] == null ? 0L : ((Number) row[4]).longValue(),
+                row[5] == null ? 0L : ((Number) row[5]).longValue()
+        );
+    }
 }
