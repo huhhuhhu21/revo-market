@@ -8,6 +8,8 @@ import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
+import com.revo.backend.location.entity.ServiceWard;
+import com.revo.backend.location.service.LocationService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.OrderStatus;
@@ -57,6 +59,7 @@ public class PurchaseRequestService {
     ) {}
     private final OrderRepository orderRepository;
     private final OrderTimeoutConfig timeoutConfig;
+    private final LocationService locationService;
 
     public PurchaseRequestService(
             UserRepository userRepository,
@@ -64,7 +67,8 @@ public class PurchaseRequestService {
             PurchaseRequestRepository purchaseRequestRepository,
             NotificationRepository notificationRepository,
             OrderRepository orderRepository,
-            OrderTimeoutConfig orderTimeoutConfig
+            OrderTimeoutConfig orderTimeoutConfig,
+            LocationService locationService
     ) {
         this.userRepository = userRepository;
         this.listingRepository = listingRepository;
@@ -72,6 +76,7 @@ public class PurchaseRequestService {
         this.notificationRepository = notificationRepository;
         this.orderRepository = orderRepository;
         this.timeoutConfig = orderTimeoutConfig;
+        this.locationService = locationService;
 
     }
 
@@ -130,6 +135,11 @@ public class PurchaseRequestService {
                 || province.isEmpty() || ward.isEmpty()) {
             throw new BusinessException(ErrorCode.DELIVERY_ADDRESS_REQUIRED);
         }
+
+        // Xác thực địa giới nhận hàng thuộc 102 phường/xã TP.HCM đang phục vụ và lưu tên chuẩn.
+        ServiceWard canonicalDeliveryWard = locationService.requireActiveWard(province, ward);
+        province = canonicalDeliveryWard.getProvince();
+        ward = canonicalDeliveryWard.getName();
 
         if (sellerId == null) {
             throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);

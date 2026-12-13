@@ -10,6 +10,8 @@ import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.*;
 import com.revo.backend.listing.entity.*;
 import com.revo.backend.listing.repository.*;
+import com.revo.backend.location.entity.ServiceWard;
+import com.revo.backend.location.service.LocationService;
 import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
@@ -52,6 +54,7 @@ public class ListingService {
 
     private final PurchaseRequestRepository purchaseRequestRepository;
     private final NotificationRepository notificationRepository;
+    private final LocationService locationService;
 
     public ListingService(
             ListingRepository listingRepository,
@@ -61,7 +64,8 @@ public class ListingService {
             MediaService mediaService,
             EntityManager entityManager,
             PurchaseRequestRepository purchaseRequestRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            LocationService locationService
     ) {
         this.listingRepository = listingRepository;
         this.imageRepository = imageRepository;
@@ -71,6 +75,7 @@ public class ListingService {
         this.entityManager = entityManager;
         this.purchaseRequestRepository = purchaseRequestRepository;
         this.notificationRepository = notificationRepository;
+        this.locationService = locationService;
     }
 
     @Transactional(readOnly = true)
@@ -600,11 +605,15 @@ public class ListingService {
             );
         }
 
-        // 4. Chuẩn hóa các chuỗi.
+        // 4. Chuẩn hóa các chuỗi và xác thực địa giới TP.HCM đang phục vụ.
         String title = request.title().trim();
         String description = request.description().trim();
-        String province = request.province().trim();
-        String ward = request.ward().trim();
+        ServiceWard canonicalWard = locationService.requireActiveWard(
+                request.province(),
+                request.ward()
+        );
+        String province = canonicalWard.getProvince();
+        String ward = canonicalWard.getName();
 
         // 5. Kiểm tra danh sách ảnh và thứ tự.
         List<CreateListingRequest.ImageInput> images =
@@ -816,8 +825,40 @@ public class ListingService {
         // 6. Kiểm tra dữ liệu thay đổi.
         String title = patchText(patch, "title", 100);
         String description = patchText(patch, "description", 2000);
-        String province = patchText(patch, "province", 100);
-        String ward = patchText(patch, "ward", 100);
+        String patchedProvince = patchText(patch, "province", 100);
+        String patchedWard = patchText(patch, "ward", 100);
+
+        String province = null;
+        String ward = null;
+        // Chỉ xác thực địa giới mới khi cặp hiệu lực thay đổi so với bài hiện tại,
+        // tránh chặn sửa bài cũ nếu phường/xã trước đó bị tắt phục vụ về sau.
+        if (patch.has("province") || patch.has("ward")) {
+            String effectiveProvince = patchedProvince != null
+                    ? patchedProvince
+                    : listing.getProvince();
+            String effectiveWard = patchedWard != null
+                    ? patchedWard
+                    : listing.getWard();
+
+            boolean locationChanged =
+                    !Objects.equals(
+                            LocationService.normalizeLocationName(effectiveProvince),
+                            LocationService.normalizeLocationName(listing.getProvince())
+                    )
+                    || !Objects.equals(
+                            LocationService.normalizeLocationName(effectiveWard),
+                            LocationService.normalizeLocationName(listing.getWard())
+                    );
+
+            if (locationChanged) {
+                ServiceWard canonicalWard = locationService.requireActiveWard(
+                        effectiveProvince,
+                        effectiveWard
+                );
+                province = canonicalWard.getProvince();
+                ward = canonicalWard.getName();
+            }
+        }
 
         Long price = patchPositiveLong(
                 patch, "listedPrice"

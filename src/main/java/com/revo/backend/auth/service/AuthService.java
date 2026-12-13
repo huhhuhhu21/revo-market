@@ -10,6 +10,8 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.chat.ws.ChatWebSocketHandler;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.location.entity.ServiceWard;
+import com.revo.backend.location.service.LocationService;
 
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
@@ -71,6 +73,7 @@ public class AuthService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final ChatWebSocketHandler chatWebSocketHandler;
+    private final LocationService locationService;
 
     public AuthService(
             UserRepository userRepository,
@@ -80,7 +83,8 @@ public class AuthService {
             TokenService tokenService,
             RefreshTokenRepository refreshTokenRepository,
             EntityManager entityManager,
-            ChatWebSocketHandler chatWebSocketHandler
+            ChatWebSocketHandler chatWebSocketHandler,
+            LocationService locationService
     ) {
         this.userRepository = userRepository;
         this.otpCodeRepository = otpCodeRepository;
@@ -95,6 +99,7 @@ public class AuthService {
 
         this.entityManager = entityManager;
         this.chatWebSocketHandler = chatWebSocketHandler;
+        this.locationService = locationService;
     }
 
     @Transactional
@@ -1004,20 +1009,30 @@ public class AuthService {
             );
         }
 
-        if (patch.has("province")) {
-            user.updateProvince(
-                    parseProfileText(
-                            patch.get("province"), 100
-                    )
-            );
-        }
+        // Chỉ kiểm tra địa giới khi JSON patch có chứa province hoặc ward.
+        boolean hasProvincePatch = patch.has("province");
+        boolean hasWardPatch = patch.has("ward");
+        if (hasProvincePatch || hasWardPatch) {
+            String effectiveProvince = hasProvincePatch
+                    ? parseProfileText(patch.get("province"), 100)
+                    : user.getProvince();
+            String effectiveWard = hasWardPatch
+                    ? parseProfileText(patch.get("ward"), 100)
+                    : user.getWard();
 
-        if (patch.has("ward")) {
-            user.updateWard(
-                    parseProfileText(
-                            patch.get("ward"), 100
-                    )
-            );
+            if (effectiveProvince == null && effectiveWard == null) {
+                user.updateProvince(null);
+                user.updateWard(null);
+            } else if (effectiveProvince == null || effectiveWard == null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            } else {
+                ServiceWard canonicalWard = locationService.requireActiveWard(
+                        effectiveProvince,
+                        effectiveWard
+                );
+                user.updateProvince(canonicalWard.getProvince());
+                user.updateWard(canonicalWard.getName());
+            }
         }
 
         if (patch.has("avatarUrl")) {

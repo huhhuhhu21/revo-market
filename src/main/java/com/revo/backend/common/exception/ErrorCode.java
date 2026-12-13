@@ -796,6 +796,11 @@ public enum ErrorCode {
             "Không tìm thấy thông báo."
     ),
 
+    LOCATION_NOT_SUPPORTED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Khu vực chưa nằm trong phạm vi phục vụ (102 phường/xã TP.HCM)."
+    ),
+
     METHOD_NOT_ALLOWED(
             HttpStatus.METHOD_NOT_ALLOWED,
             "Phương thức HTTP không được hỗ trợ cho đường dẫn này."

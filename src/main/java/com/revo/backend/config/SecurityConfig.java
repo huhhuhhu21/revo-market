@@ -108,6 +108,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/categories",
+                                "/api/v1/locations/**",
                                 "/api/v1/listings",
                                 "/api/v1/listings/{listingId}",
                                 "/api/v1/users/{userId}/public-profile",
