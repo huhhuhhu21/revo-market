@@ -99,6 +99,13 @@ public class VnpayService {
     public CreatePaymentResponse createPaymentUrl(
             Long currentUserId, Long orderId, String clientIp
     ) {
+        return createPaymentUrl(currentUserId, orderId, clientIp, null);
+    }
+
+    @Transactional
+    public CreatePaymentResponse createPaymentUrl(
+            Long currentUserId, Long orderId, String clientIp, String requestOrigin
+    ) {
         // Luôn khóa Order trước để đồng bộ thứ tự khóa với toàn bộ hệ thống
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
@@ -165,7 +172,7 @@ public class VnpayService {
         params.put("vnp_OrderInfo", "Thanh toan don hang " + orderId);
         params.put("vnp_OrderType", "other");
         params.put("vnp_Locale", "vn");
-        params.put("vnp_ReturnUrl", returnUrl);
+        params.put("vnp_ReturnUrl", resolveReturnUrl(requestOrigin));
         params.put("vnp_IpAddr", (clientIp == null || clientIp.isBlank()) ? "127.0.0.1" : clientIp);
         params.put("vnp_CreateDate", VNP_TIME.format(createVn));
         params.put("vnp_ExpireDate", VNP_TIME.format(expireVn));
@@ -375,6 +382,38 @@ public class VnpayService {
         return new VnpayCallbackResult(
                 "00", "Confirm Success", tx.getStatus().name(), order.getStatus().name()
         );
+    }
+
+    private String resolveReturnUrl(String requestOrigin) {
+        if (requestOrigin == null || requestOrigin.isBlank()) {
+            return returnUrl;
+        }
+        try {
+            java.net.URI configured = java.net.URI.create(returnUrl);
+            String host = configured.getHost();
+            boolean isLocalDefault = "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host);
+            if (!isLocalDefault) {
+                return returnUrl;
+            }
+            java.net.URI origin = java.net.URI.create(requestOrigin.trim());
+            String originScheme = origin.getScheme();
+            String originHost = origin.getHost();
+            if (originScheme == null || originHost == null
+                    || (!"http".equalsIgnoreCase(originScheme) && !"https".equalsIgnoreCase(originScheme))) {
+                return returnUrl;
+            }
+            String path = (configured.getRawPath() == null || configured.getRawPath().isBlank())
+                    ? "/api/v1/payments/vnpay-return"
+                    : configured.getRawPath();
+            int port = origin.getPort();
+            boolean defaultPort = port <= 0
+                    || ("http".equalsIgnoreCase(originScheme) && port == 80)
+                    || ("https".equalsIgnoreCase(originScheme) && port == 443);
+            String portPart = defaultPort ? "" : (":" + port);
+            return originScheme.toLowerCase(Locale.ROOT) + "://" + originHost + portPart + path;
+        } catch (IllegalArgumentException ex) {
+            return returnUrl;
+        }
     }
 
     private static String randomHex(int byteLength) {
