@@ -23,7 +23,6 @@ import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -68,15 +67,8 @@ public class AdminCategoryService {
         CategoryStatus statusFilter = parseStatusFilter(rawStatus);
         String keywordPattern = buildKeywordPattern(rawKeyword);
 
-        // Sắp xếp cố định theo tên tăng dần, kèm id để thứ tự phân trang ổn định
-        PageRequest pageable = PageRequest.of(
-                page,
-                size,
-                Sort.by(
-                        Sort.Order.asc("name"),
-                        Sort.Order.asc("id")
-                )
-        );
+        // Thứ tự sắp xếp (ghim "Khác" xuống cuối, còn lại tăng dần theo tên và id) được định nghĩa trong JPQL
+        PageRequest pageable = PageRequest.of(page, size);
 
         Page<Category> result = categoryRepository.findAdminCategories(
                 statusFilter,

@@ -43,12 +43,14 @@ public interface CategoryRepository
 
     /**
      * Liệt kê danh mục cho ADMIN, hỗ trợ lọc trạng thái và tìm theo tên có escape ký tự đặc biệt.
+     * Ghim danh mục "Khác" xuống cuối danh sách.
      */
     @Query("""
   SELECT c
   FROM Category c
   WHERE (:status IS NULL OR c.status = :status)
   AND (:keywordPattern IS NULL OR LOWER(c.name) LIKE :keywordPattern ESCAPE '!')
+  ORDER BY CASE WHEN LOWER(TRIM(c.name)) = 'khác' THEN 1 ELSE 0 END ASC, c.name ASC, c.id ASC
   """)
     Page<Category> findAdminCategories(
             @Param("status") CategoryStatus status,
