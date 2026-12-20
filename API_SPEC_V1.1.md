@@ -1,11 +1,11 @@
 # REVO — TÀI LIỆU ĐẶC TẢ REST API & WEBSOCKET THỐNG NHẤT (V1.1)
 
 **Phiên bản:** 1.1 (Bản hoàn chỉnh, đồng bộ 100% với mã nguồn Backend Spring Boot 4.1.2 / Java 25)  
-**Ngày cập nhật:** 13/12/2026  
+**Ngày cập nhật:** 15/12/2026  
 **Nền tảng:** Flutter Android · Spring Boot 4.1.2 (Java 25, Hibernate 7, Jackson 3 `tools.jackson.*`) · MySQL 8 (17 bảng, UTC) · Cloudflare R2 · VNPay Sandbox · DeepSeek AI (`deepseek-flash`) · Mailpit  
 **Base URL REST:** `/api/v1`  
 **WebSocket Endpoint:** `/ws/chat`  
-**Tổng số endpoint:** **76 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
+**Tổng số endpoint:** **77 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
 **Swagger UI (Local):** `http://localhost:8080/swagger-ui/index.html` (bật/tắt qua `app.swagger.enabled`)
 
 ---
@@ -15,7 +15,8 @@
 | Phiên bản | Ngày | Tóm tắt thay đổi |
 |---|---|---|
 | **V1.0** | 10/12/2026 | Bản đặc tả thống nhất 74 REST endpoint + 1 WebSocket `/ws/chat`. |
-| **V1.1** | 13/12/2026 | - **Thêm Nhóm L (Địa giới & Phí giao hàng — +2 REST endpoint, nâng tổng lên 76 REST + 1 WS):** `L01 GET /api/v1/locations/wards` (102 phường/xã TP.HCM) và `L02 GET /api/v1/locations/shipping-fee` (2 chế độ báo giá `15.000 / 25.000 / 35.000 VND`).<br>- **Cập nhật ràng buộc địa giới:** A11, B07, B08 (chỉ kiểm tra khi đổi địa giới), C01 trả `422 LOCATION_NOT_SUPPORTED` nếu ngoài 102 phường/xã TP.HCM đang active.<br>- **Cập nhật DTO giao dịch & phí:** Bổ sung `shippingFee`, `totalAmount` trên `C01–C04`; bổ sung `platformFeeRate`, `platformFeeAmount`, `sellerPayoutAmount` trên `C05`, `C08`, `C09`, `D03`; bổ sung `shippingFee`, `codAmount` trên `C08`, `D03`; bổ sung `cancelCode` (8 giá trị) trên `C09`.<br>- **Cập nhật VNPay (`P01–P03`):** Thu đủ `codAmount = transactionPrice + shippingFee`; `P03 vnpay-return` bổ sung `paymentStatus` và `orderStatus`; `P02 vnpay-ipn` trả `RspCode: "99"` nếu gặp lỗi hệ thống.<br>- **Bổ sung Chỉ số uy tín công khai (`A14`):** Mở rộng `PublicUserProfileResponse` thêm khối `reputation` (`totalCompletedOrders`, `seller`, `buyer`).<br>- **Bổ sung Doanh thu sàn (`G04`):** Mở rộng `AdminStatisticsResponse` thêm khối `revenue` (`recognized`, `pendingSettlement`, `refunded`).<br>- **Đồng bộ toàn bộ hợp đồng sau rà soát Vòng 1–3:** Phân trang chuẩn `{ items, page, size, totalElements, hasNext }` cho `C02`, `C03`, `C08` (`size` `1..50`) và `B02/B04/B05` (`size` `1..50`); `B03` bổ sung quyền xem cho ADMIN ACTIVE và ghi chú `@JsonInclude(NON_NULL)`; `B06` trả `previewUrl` presigned 15 phút; `B13` đồng bộ thêm `listedPrice`, `itemCondition`; `C09` hỗ trợ ADMIN ACTIVE; WebSocket `/ws/chat` ngắt bằng mã `1008` khi thu hồi phiên/hết hạn JWT và chuẩn hóa ISO-8601 UTC; bổ sung bảng đối chiếu 1:1 toàn bộ **169 mã `ErrorCode`**. |
+| **V1.1** | 13/12/2026 | - **Thêm Nhóm L (Địa giới & Phí giao hàng — +2 REST endpoint, nâng tổng lên 76 REST + 1 WS):** `L01 GET /api/v1/locations/wards` (102 phường/xã TP.HCM) và `L02 GET /api/v1/locations/shipping-fee` (2 chế độ báo giá `15.000 / 25.000 / 35.000 VND`).<br>- **Cập nhật ràng buộc địa giới:** A11, B07, B08 (chỉ kiểm tra khi đổi địa giới), C01 trả `422 LOCATION_NOT_SUPPORTED` nếu ngoài 102 phường/xã TP.HCM đang active.<br>- **Cập nhật DTO giao dịch & phí:** Bổ sung `shippingFee`, `totalAmount` trên `C01–C04`; bổ sung `platformFeeRate`, `platformFeeAmount`, `sellerPayoutAmount` trên `C05`, `C08`, `C09`, `D03`; bổ sung `shippingFee`, `codAmount` trên `C08`, `D03`; bổ sung `cancelCode` (ban đầu 8 giá trị, mở rộng lên 9 giá trị ở V1.1.1) trên `C09`.<br>- **Cập nhật VNPay (`P01–P03`):** Thu đủ `codAmount = transactionPrice + shippingFee`; `P03 vnpay-return` bổ sung `paymentStatus` và `orderStatus`; `P02 vnpay-ipn` trả `RspCode: "99"` nếu gặp lỗi hệ thống.<br>- **Bổ sung Chỉ số uy tín công khai (`A14`):** Mở rộng `PublicUserProfileResponse` thêm khối `reputation` (`totalCompletedOrders`, `seller`, `buyer`).<br>- **Bổ sung Doanh thu sàn (`G04`):** Mở rộng `AdminStatisticsResponse` thêm khối `revenue` (`recognized`, `pendingSettlement`, `refunded`).<br>- **Đồng bộ toàn bộ hợp đồng sau rà soát Vòng 1–3:** Phân trang chuẩn `{ items, page, size, totalElements, hasNext }` cho `C02`, `C03`, `C08` (`size` `1..50`) và `B02/B04/B05` (`size` `1..50`); `B03` bổ sung quyền xem cho ADMIN ACTIVE và ghi chú `@JsonInclude(NON_NULL)`; `B06` trả `previewUrl` presigned 15 phút; `B13` đồng bộ thêm `listedPrice`, `itemCondition`; `C09` hỗ trợ ADMIN ACTIVE; WebSocket `/ws/chat` ngắt bằng mã `1008` khi thu hồi phiên/hết hạn JWT và chuẩn hóa ISO-8601 UTC; bổ sung bảng đối chiếu 1:1 toàn bộ **169 mã `ErrorCode`**. |
+| **V1.1.1** | 15/12/2026 | - **Bổ sung endpoint `D04b POST /api/v1/admin/orders/{orderId}/pickup-failed` (+1 REST endpoint, nâng tổng lên 77 REST + 1 WS):** Cho phép `ADMIN ACTIVE` báo lấy hàng thất bại tại trạng thái `PENDING_PICKUP`, hủy đơn ngay (`CANCELED`, `cancelCode = PICKUP_FAILED`, hoàn `REFUNDED` nếu `ONLINE` đã `HELD`), giải phóng bài về `AVAILABLE`, ghi `PICKUP_FAILED` + `ORDER_CANCELED`, gửi thông báo `ORDER_PICKUP_FAILED` và tính lỗi người bán trên uy tín `A14`.<br>- Cập nhật enum `cancelCode` lên **9 giá trị** (thêm `PICKUP_FAILED`) và liệt kê đầy đủ `NotificationType` (gồm `ORDER_PICKUP_FAILED`). |
 
 ---
 
@@ -35,7 +36,7 @@
 | **Response lỗi chuẩn** | Mọi lỗi (kể cả lỗi khung Spring Security / `DispatcherType.ERROR` / lỗi hệ thống `500`) đều gắn header `X-Request-ID` và trả khung:<br>`{"error":{"code":"...","message":"...","details":[],"requestId":"..."}}` |
 | **Thứ tự khóa DB** | C01: `User[S] (min -> max) → Listing[X]`; hủy/kiểm duyệt/hạn chế: `Order → Listing`; VNPay: `Order → PaymentTransaction`; Chat F03: `min(userId) → max(userId)`. |
 
-## 2. Danh mục đầy đủ API (76 REST Endpoint + 1 WebSocket)
+## 2. Danh mục đầy đủ API (77 REST Endpoint + 1 WebSocket)
 
 | Nhóm | Mã | Method | Đường dẫn (sau `/api/v1`) | Quyền |
 |---|---|---|---|---|
@@ -84,6 +85,7 @@
 | 04 | D02 | `GET` | `/orders/{orderId}/returns` | Buyer / Seller / ADMIN |
 | 04 | D03 | `GET` | `/admin/orders` | ADMIN ACTIVE |
 | 04 | D04 | `POST` | `/admin/orders/{orderId}/pickup` | ADMIN ACTIVE |
+| **04** | **D04b** | **`POST`** | **`/admin/orders/{orderId}/pickup-failed`** | **ADMIN ACTIVE** |
 | 04 | D05 | `POST` | `/admin/orders/{orderId}/deliver` | ADMIN ACTIVE |
 | 04 | D05b | `POST` | `/admin/orders/{orderId}/delivery-failed` | ADMIN ACTIVE |
 | 04 | D06 | `POST` | `/admin/orders/{orderId}/return-shipping/complete` | ADMIN ACTIVE |
@@ -528,7 +530,7 @@ Trả danh sách phường/xã TP.HCM đang hoạt động (`is_active = true`),
     "canRequestReturn": false
   }
   ```
-  - `cancelCode` nhận `null` nếu đơn chưa hủy, hoặc 1 trong 8 giá trị: `BUYER_CANCEL_BEFORE_PICKUP`, `SELLER_CANCEL_BEFORE_PICKUP`, `BUYER_CANCEL_IN_TRANSIT`, `PAYMENT_EXPIRED`, `PICKUP_EXPIRED`, `DELIVERY_FAILED`, `ADMIN_HIDE`, `USER_RESTRICTED`.
+  - `cancelCode` nhận `null` nếu đơn chưa hủy, hoặc 1 trong 9 giá trị: `BUYER_CANCEL_BEFORE_PICKUP`, `SELLER_CANCEL_BEFORE_PICKUP`, `BUYER_CANCEL_IN_TRANSIT`, `PAYMENT_EXPIRED`, `PICKUP_EXPIRED`, `PICKUP_FAILED`, `DELIVERY_FAILED`, `ADMIN_HIDE`, `USER_RESTRICTED`.
 - **C10 `POST /orders/{orderId}/cancel` (`200 OK` / `202 Accepted`):** Body chỉ nhận duy nhất `{ "reason": "..." }` (1–2.000 ký tự).
   - Trước pickup (`PENDING_PAYMENT` / `PENDING_PICKUP`): hủy ngay (`200 OK`, trả `OrderDetailResponse`), gán `BUYER_CANCEL_BEFORE_PICKUP` hoặc `SELLER_CANCEL_BEFORE_PICKUP`; nếu đơn `ONLINE` đã `HELD` thì tự chuyển `REFUNDED`, ghi `COD_REFUNDED` và gửi thông báo hoàn tiền.
   - Khi `IN_TRANSIT`: chỉ buyer được gọi (`202 Accepted`, trả `CancelPendingResponse`), ghi sự kiện `CANCEL_REQUESTED` kèm `'cancel_code': 'BUYER_CANCEL_IN_TRANSIT'`, chờ `D06`.
@@ -559,7 +561,7 @@ Trả danh sách phường/xã TP.HCM đang hoạt động (`is_active = true`),
 
 ---
 
-## Nhóm 04 — Trả hàng & Vận hành giao nhận ADMIN (`D01–D11`, `D05b`)
+## Nhóm 04 — Trả hàng & Vận hành giao nhận ADMIN (`D01–D11`, `D04b`, `D05b`)
 
 - **D01 `POST /orders/{orderId}/returns` (`201 Created` / `200 OK` retry):** Người ngoài trả `404 ORDER_NOT_FOUND`.
   - *Lưu ý hợp đồng JSON:* `evidenceImages` là mảng object `[{"uploadToken": "..."}]` (1–5 ảnh `RETURN_EVIDENCE`), khác với mảng chuỗi token của `E01`/`F03`:
@@ -593,6 +595,38 @@ Trả danh sách phường/xã TP.HCM đang hoạt động (`is_active = true`),
   }
   ```
 - **D04 `POST /admin/orders/{orderId}/pickup` (`200 OK`):** Body `{ "actualAt", "note" }`. Chuyển `PENDING_PICKUP → IN_TRANSIT` (chặn nếu bài bị ADMIN ẩn).
+- **D04b `POST /admin/orders/{orderId}/pickup-failed` (`200 OK`, `ADMIN ACTIVE`):** Báo lấy hàng từ người bán thất bại khi đơn còn ở `PENDING_PICKUP`.
+  - **Request body (`AdminPickupFailedRequest`):**
+    ```json
+    {
+      "actualAt": "2026-12-15T04:30:00Z",
+      "reason": "Người bán không nghe máy 3 lần liên tiếp"
+    }
+    ```
+    (`actualAt` bắt buộc `@NotNull` ISO-8601 UTC nằm trong `[pickupBaseTime, now]`; `reason` bắt buộc `@NotBlank`, 1–2.000 ký tự sau `trim()`).
+  - **Nghiệp vụ:** Khóa theo thứ tự **`Order → Listing`** (`READ_COMMITTED`), chốt hủy đơn trực tiếp (`status = CANCELED`, `cancelCode = PICKUP_FAILED`, `canceledBy = admin`); nếu đơn `COD` chuyển `codStatus = NO_COLLECTION`, nếu đơn `ONLINE` đã `HELD` chuyển `codStatus = REFUNDED` + ghi `codRefundedAt` + nối sự kiện `COD_REFUNDED` + gửi `Notification.onlineOrderRefunded`; giải phóng bài từ `IN_TRANSACTION → AVAILABLE`; nối 2 sự kiện `PICKUP_FAILED` và `ORDER_CANCELED` vào `shipping_history`; gửi thông báo `ORDER_PICKUP_FAILED` cho buyer và seller; cộng vào `sellerFaultCanceledCount` của uy tín `A14`. Idempotent (`200 OK`) nếu cùng `ADMIN` gửi lại cùng `reason`.
+  - **Response `200 OK` (`AdminPickupResponse`):**
+    ```json
+    {
+      "id": 1041,
+      "buyerId": 12,
+      "sellerId": 4,
+      "status": "CANCELED",
+      "codStatus": "REFUNDED",
+      "transactionPrice": 4850000,
+      "pickedUpAt": null,
+      "deliveredAt": null,
+      "hasCancellationPending": false,
+      "createdAt": "2026-12-15T02:30:00Z",
+      "updatedAt": "2026-12-15T04:30:00Z",
+      "shippingTimeline": [
+        { "eventType": "PICKUP_FAILED", "actualAt": "2026-12-15T04:30:00Z", "recordedAt": "2026-12-15T04:30:00Z", "actorType": "ADMIN" },
+        { "eventType": "ORDER_CANCELED", "actualAt": "2026-12-15T04:30:00Z", "recordedAt": "2026-12-15T04:30:00Z", "actorType": "ADMIN" },
+        { "eventType": "COD_REFUNDED", "actualAt": "2026-12-15T04:30:00Z", "recordedAt": "2026-12-15T04:30:00Z", "actorType": "SYSTEM" }
+      ]
+    }
+    ```
+  - **Mã lỗi chính:** `400 INVALID_ORDER_ID`, `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 ORDER_NOT_FOUND`, `409 PICKUP_ALREADY_RECORDED`, `409 ORDER_NOT_READY_FOR_PICKUP`, `422 PICKUP_TIME_INVALID`.
 - **D05 `POST /admin/orders/{orderId}/deliver` (`200 OK`):** Body `{ "actualAt", "note" }`. Chuyển `IN_TRANSIT → DELIVERED`, `codStatus = HELD` (nếu COD).
 - **D05b `POST /admin/orders/{orderId}/delivery-failed` (`200 OK`):** Body `{ "actualAt", "reason" }` (1–2.000 ký tự). Ghi sự kiện `DELIVERY_FAILED` + `CANCEL_REQUESTED` (`actor_type = ADMIN`, `cancel_code = DELIVERY_FAILED`), idempotent theo `actor_type == ADMIN` và cùng `reason`.
 - **D06 `POST /admin/orders/{orderId}/return-shipping/complete` (`200 OK`):** Body `{ "actualAt", "note" }`. Chốt `CANCELED`, gán `cancelCode` từ JSON `'cancel_code'` (hoặc fallback `actor_type`), hoàn `REFUNDED` + ghi `COD_REFUNDED` nếu đơn `ONLINE` đã `HELD`, giải phóng bài về `AVAILABLE`.
@@ -680,6 +714,7 @@ Trả danh sách phường/xã TP.HCM đang hoạt động (`is_active = true`),
   - `{"type":"message.seen","conversationId":1,"upToMessageId":10,"readerId":12,"seenAt":"2026-12-13T07:20:00Z"}`
   - Đóng kết nối với mã **`1008` (`POLICY_VIOLATION`)** khi: `logout` (đúng `sid`), `changePassword`/`resetPassword` (mọi kết nối của user), JWT quá hạn `exp` (quét 60s/lần hoặc khi gửi frame), hoặc vượt trần 10 kết nối/user.
 - **F05 `GET /notifications` (`200 OK`):** Query `page`, `size` (`1..50`, mặc định `20`), `unreadOnly` (`true`/`false`). Sắp `createdAt DESC, id DESC`.
+  - **Danh sách `NotificationType` (`notifications.type` — 24 giá trị):** `PURCHASE_REQUEST_RECEIVED`, `PURCHASE_REQUEST_UPDATED`, `ORDER_CANCEL_REQUESTED`, `ORDER_CANCELED`, `ORDER_DELIVERED`, `ORDER_COMPLETED`, `ORDER_DELIVERY_FAILED`, **`ORDER_PICKUP_FAILED`**, `PAYMENT_SUCCEEDED`, `PAYMENT_REFUND_REQUIRED`, `COD_SETTLED`, `COD_REFUNDED`, `RETURN_REQUEST_RECEIVED`, `RETURN_APPROVED`, `RETURN_HANDOVER_RECORDED`, `RETURN_REJECTED`, `RETURN_SHIPPING_COMPLETED`, `RETURN_HANDOVER_EXPIRED`, `LISTING_ADMIN_HIDDEN`, `LISTING_ADMIN_UNHIDDEN`, `ACCOUNT_RESTRICTED`, `ACCOUNT_RESTRICTION_RELEASED`, `REPORT_RECEIVED`, `REPORT_RESOLVED`.
 - **F06 `PATCH /notifications/{notificationId}/read` (`200 OK`):** Idempotent, trả `{ "id", "readAt" }`; thông báo người khác trả `404 NOTIFICATION_NOT_FOUND`.
 - **F07 `GET /notifications/unread-count` (`200 OK`):** Trả `{ "unreadCount": 3 }` (độc lập với Chat).
 

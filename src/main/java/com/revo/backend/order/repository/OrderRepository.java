@@ -828,6 +828,45 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      shipping_history,
      '$',
      JSON_OBJECT(
+      'event_type', 'PICKUP_FAILED',
+      'actual_at', :actualAt,
+      'recorded_at', :recordedAt,
+      'actor_type', 'ADMIN',
+      'admin_id', :adminId,
+      'actor_user_id', NULL,
+      'reason', :reason
+     ),
+     '$',
+     JSON_OBJECT(
+      'event_type', 'ORDER_CANCELED',
+      'actual_at', :actualAt,
+      'recorded_at', :recordedAt,
+      'actor_type', 'ADMIN',
+      'admin_id', :adminId,
+      'actor_user_id', NULL,
+      'cancel_code', 'PICKUP_FAILED',
+      'reason', :reason
+     )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendAdminPickupFailedEvents(
+            @Param("orderId") Long orderId,
+            @Param("actualAt") String actualAt,
+            @Param("recordedAt") String recordedAt,
+            @Param("adminId") Long adminId,
+            @Param("reason") String reason,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+     shipping_history,
+     '$',
+     JSON_OBJECT(
       'event_type', 'DELIVERY_FAILED',
       'actual_at', :actualAt,
       'recorded_at', :recordedAt,
@@ -905,7 +944,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed_sales_count,
             COALESCE(SUM(CASE WHEN status = 'RETURNED' THEN 1 ELSE 0 END), 0) AS returned_sales_count,
             COALESCE(SUM(CASE WHEN status = 'CANCELED'
-                              AND cancel_code IN ('SELLER_CANCEL_BEFORE_PICKUP', 'PICKUP_EXPIRED')
+                              AND cancel_code IN ('SELLER_CANCEL_BEFORE_PICKUP', 'PICKUP_EXPIRED', 'PICKUP_FAILED')
                               THEN 1 ELSE 0 END), 0) AS seller_fault_canceled_count
         FROM orders
         WHERE seller_id = :userId

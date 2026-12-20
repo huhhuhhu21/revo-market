@@ -462,6 +462,18 @@ public class Notification {
         return n;
     }
 
+    public static Notification pickupFailed(User recipient, Long orderId, boolean isBuyer) {
+        Notification n = new Notification();
+        n.user = recipient;
+        n.type = "ORDER_PICKUP_FAILED";
+        n.content = isBuyer
+                ? "Lấy hàng từ người bán không thành công. Đơn hàng đã được hủy."
+                : "Đơn vị vận chuyển không thể lấy hàng từ bạn. Đơn hàng đã bị hủy.";
+        n.refType = "ORDER";
+        n.refId = orderId;
+        return n;
+    }
+
     public static Notification paymentSucceeded(
             User recipient,
             Long orderId,

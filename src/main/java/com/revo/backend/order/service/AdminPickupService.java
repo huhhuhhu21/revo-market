@@ -6,11 +6,18 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.config.OrderTimeoutConfig;
+import com.revo.backend.listing.entity.ListingStatus;
+import com.revo.backend.listing.entity.ProductListing;
+import com.revo.backend.listing.repository.ListingRepository;
+import com.revo.backend.notification.entity.Notification;
+import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.order.dto.AdminPickupFailedRequest;
 import com.revo.backend.order.dto.AdminPickupRequest;
 import com.revo.backend.order.dto.AdminPickupResponse;
 import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.Order;
+import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
@@ -33,6 +40,8 @@ import java.util.Objects;
 public class AdminPickupService {
 
     private final OrderRepository orderRepository;
+    private final ListingRepository listingRepository;
+    private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final OrderTimeoutConfig timeoutConfig;
 
@@ -41,10 +50,14 @@ public class AdminPickupService {
 
     public AdminPickupService(
             OrderRepository orderRepository,
+            ListingRepository listingRepository,
+            NotificationRepository notificationRepository,
             UserRepository userRepository,
             OrderTimeoutConfig timeoutConfig
     ) {
         this.orderRepository = orderRepository;
+        this.listingRepository = listingRepository;
+        this.notificationRepository = notificationRepository;
         this.userRepository = userRepository;
         this.timeoutConfig = timeoutConfig;
     }
@@ -182,7 +195,156 @@ public class AdminPickupService {
         }
 
         // Đồng bộ entity sau khi dùng native UPDATE.
-        entityManager.refresh(order);
+        if (entityManager != null) {
+            entityManager.refresh(order);
+        }
+
+        return buildResponse(order);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AdminPickupResponse markPickupFailed(
+            Long adminId,
+            String rawOrderId,
+            AdminPickupFailedRequest request
+    ) {
+        // 1. Kiểm tra dữ liệu đầu vào.
+        Long orderId = parseOrderId(rawOrderId);
+
+        if (request == null || request.actualAt() == null || request.reason() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String reason = request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        // 2. Kiểm tra ADMIN theo trạng thái hiện tại.
+        User admin = userRepository.findById(adminId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+
+        if (admin.getRole() != User.Role.ADMIN
+                || admin.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        // 3. Khóa đơn trước khi kiểm tra trạng thái.
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+
+        // 4. Chuẩn hóa hai thời điểm về UTC, chính xác ms.
+        LocalDateTime recordedAt =
+                LocalDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(ChronoUnit.MILLIS);
+
+        LocalDateTime actualAt =
+                request.actualAt()
+                        .withOffsetSameInstant(ZoneOffset.UTC)
+                        .toLocalDateTime()
+                        .truncatedTo(ChronoUnit.MILLIS);
+
+        if (actualAt.isAfter(recordedAt)) {
+            throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
+        }
+
+        // 5. Idempotency: cùng ADMIN đã ghi nhận lấy hàng thất bại với cùng lý do.
+        if (order.getStatus() == OrderStatus.CANCELED
+                && order.getCancelCode() == OrderCancelCode.PICKUP_FAILED) {
+            if (order.getCanceledBy() != null
+                    && Objects.equals(order.getCanceledBy().getId(), adminId)
+                    && Objects.equals(order.getCancelReason(), reason)) {
+                return buildResponse(order);
+            }
+            throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_PICKUP);
+        }
+
+        if (order.getPickedUpAt() != null) {
+            throw new BusinessException(ErrorCode.PICKUP_ALREADY_RECORDED);
+        }
+
+        // 6. Chỉ chấp nhận đơn đang chờ lấy hàng hợp lệ.
+        if (order.getStatus() != OrderStatus.PENDING_PICKUP
+                || !order.isValidPreDeliveryPaymentState()
+                || order.getCanceledAt() != null) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_READY_FOR_PICKUP);
+        }
+
+        LocalDateTime pickupBase = order.getPickupBaseTime();
+        if (actualAt.isBefore(pickupBase)) {
+            throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
+        }
+
+        // 7. Khóa bài đăng theo thứ tự Order -> Listing để giải phóng giao dịch.
+        ProductListing listing = listingRepository.findByIdForUpdate(order.getListing().getId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Listing not found for order: " + orderId
+                ));
+
+        if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
+            throw new IllegalStateException(
+                    "Inconsistent listing for order: " + orderId
+            );
+        }
+
+        // 8. Hủy đơn (tự hoàn tiền nếu đơn ONLINE đang HELD) và mở bán lại bài đăng.
+        boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
+        order.cancelBeforePickup(
+                admin,
+                OrderCancelCode.PICKUP_FAILED,
+                reason,
+                recordedAt
+        );
+        listing.releaseAfterCancellation();
+
+        orderRepository.saveAndFlush(order);
+        listingRepository.saveAndFlush(listing);
+
+        // 9. Ghi lịch sử giao vận (PICKUP_FAILED + ORDER_CANCELED, kèm COD_REFUNDED nếu hoàn online).
+        String actualIso = actualAt.atOffset(ZoneOffset.UTC).toString();
+        String recordedIso = recordedAt.atOffset(ZoneOffset.UTC).toString();
+
+        int updated = orderRepository.appendAdminPickupFailedEvents(
+                orderId,
+                actualIso,
+                recordedIso,
+                adminId,
+                reason,
+                recordedAt
+        );
+
+        if (updated != 1) {
+            throw new IllegalStateException(
+                    "Could not append pickup failed events: " + orderId
+            );
+        }
+
+        List<Notification> notifications = new ArrayList<>();
+        notifications.add(Notification.pickupFailed(order.getBuyer(), orderId, true));
+        notifications.add(Notification.pickupFailed(order.getSeller(), orderId, false));
+
+        if (refundedOnline) {
+            int refundUpdated = orderRepository.appendCodRefundedEvent(
+                    orderId,
+                    order.getBuyer().getId(),
+                    order.getCodAmount(),
+                    recordedIso,
+                    reason,
+                    recordedAt
+            );
+            if (refundUpdated != 1) {
+                throw new IllegalStateException(
+                        "Could not append COD refunded event: " + orderId
+                );
+            }
+            notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+        }
+
+        notificationRepository.saveAll(notifications);
+
+        if (entityManager != null) {
+            entityManager.refresh(order);
+        }
 
         return buildResponse(order);
     }

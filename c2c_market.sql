@@ -249,7 +249,7 @@ CREATE TABLE `orders` (
   CONSTRAINT `fk_orders_listing` FOREIGN KEY (`listing_id`) REFERENCES `product_listings` (`id`),
   CONSTRAINT `fk_orders_request` FOREIGN KEY (`purchase_request_id`) REFERENCES `purchase_requests` (`id`),
   CONSTRAINT `fk_orders_seller` FOREIGN KEY (`seller_id`) REFERENCES `users` (`id`),
-  CONSTRAINT `chk_orders_cancel_code` CHECK (((`cancel_code` is null) or (`cancel_code` in (_utf8mb4'BUYER_CANCEL_BEFORE_PICKUP',_utf8mb4'SELLER_CANCEL_BEFORE_PICKUP',_utf8mb4'BUYER_CANCEL_IN_TRANSIT',_utf8mb4'PAYMENT_EXPIRED',_utf8mb4'PICKUP_EXPIRED',_utf8mb4'DELIVERY_FAILED',_utf8mb4'ADMIN_HIDE',_utf8mb4'USER_RESTRICTED')))),
+  CONSTRAINT `chk_orders_cancel_code` CHECK (((`cancel_code` is null) or (`cancel_code` in (_utf8mb4'BUYER_CANCEL_BEFORE_PICKUP',_utf8mb4'SELLER_CANCEL_BEFORE_PICKUP',_utf8mb4'BUYER_CANCEL_IN_TRANSIT',_utf8mb4'PAYMENT_EXPIRED',_utf8mb4'PICKUP_EXPIRED',_utf8mb4'PICKUP_FAILED',_utf8mb4'DELIVERY_FAILED',_utf8mb4'ADMIN_HIDE',_utf8mb4'USER_RESTRICTED')))),
   CONSTRAINT `chk_orders_canceled_at` CHECK (((`status` <> _utf8mb4'CANCELED') or (`canceled_at` is not null))),
   CONSTRAINT `chk_orders_canceled_cod` CHECK (((`status` <> _utf8mb4'CANCELED') or (`cod_status` in (_utf8mb4'NO_COLLECTION',_utf8mb4'REFUNDED')))),
   CONSTRAINT `chk_orders_cod_amount` CHECK ((`cod_amount` = (`transaction_price` + `shipping_fee`))),
