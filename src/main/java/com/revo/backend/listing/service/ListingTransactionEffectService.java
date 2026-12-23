@@ -15,6 +15,7 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 
 import org.springframework.stereotype.Service;
@@ -32,19 +33,22 @@ public class ListingTransactionEffectService {
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final PaymentTransactionRepository txRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public ListingTransactionEffectService(
             OrderRepository orderRepository,
             PurchaseRequestRepository requestRepository,
             UserRepository userRepository,
             NotificationRepository notificationRepository,
-            PaymentTransactionRepository txRepository
+            PaymentTransactionRepository txRepository,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.requestRepository = requestRepository;
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
         this.txRepository = txRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     public record Effects(
@@ -171,6 +175,7 @@ public class ListingTransactionEffectService {
                     notifications.add(
                             Notification.onlineOrderRefunded(order.getBuyer(), order.getId())
                     );
+                    orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, reason);
                 }
 
                 notifications.add(

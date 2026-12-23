@@ -17,6 +17,7 @@ import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
 import org.springframework.data.domain.Page;
@@ -58,6 +59,7 @@ public class OrderService {
     private final OrderTimeoutConfig timeoutConfig;
     private final PaymentTransactionRepository txRepository;
     private final UserRepository userRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -68,7 +70,8 @@ public class OrderService {
             NotificationRepository notificationRepository,
             OrderTimeoutConfig timeoutConfig,
             PaymentTransactionRepository txRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
@@ -76,6 +79,7 @@ public class OrderService {
         this.timeoutConfig = timeoutConfig;
         this.txRepository = txRepository;
         this.userRepository = userRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
 
@@ -160,11 +164,16 @@ public class OrderService {
                     && order.getPaymentMethod() == PaymentMethod.ONLINE
                     && order.getStatus() == OrderStatus.PENDING_PAYMENT
                     && order.getPaymentExpiresAt() != null
-                    && now.isBefore(order.getPaymentExpiresAt());
+                    && now.isBefore(order.getPaymentExpiresAt())
+                    && !order.getListing().isAdminHidden()
+                    && order.getBuyer().getStatus() == User.Status.ACTIVE
+                    && order.getSeller().getStatus() == User.Status.ACTIVE;
 
             boolean canCancel = false;
             if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
-                canCancel = order.getPaymentExpiresAt() != null
+                // Chỉ người mua được hủy đơn đang chờ thanh toán trực tuyến; khóa người bán.
+                canCancel = isBuyer
+                        && order.getPaymentExpiresAt() != null
                         && !now.isAfter(order.getPaymentExpiresAt());
             } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
                 canCancel = !now.isAfter(
@@ -448,12 +457,17 @@ public class OrderService {
                 && order.getPaymentMethod() == PaymentMethod.ONLINE
                 && order.getStatus() == OrderStatus.PENDING_PAYMENT
                 && order.getPaymentExpiresAt() != null
-                && now.isBefore(order.getPaymentExpiresAt());
+                && now.isBefore(order.getPaymentExpiresAt())
+                && !order.getListing().isAdminHidden()
+                && order.getBuyer().getStatus() == User.Status.ACTIVE
+                && order.getSeller().getStatus() == User.Status.ACTIVE;
 
         boolean canCancel = false;
         if (isParticipant) {
             if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
-                canCancel = order.getPaymentExpiresAt() != null
+                // Chỉ người mua được hủy đơn đang chờ thanh toán trực tuyến; khóa người bán.
+                canCancel = isBuyer
+                        && order.getPaymentExpiresAt() != null
                         && !now.isAfter(order.getPaymentExpiresAt());
             } else if (order.getStatus() == OrderStatus.PENDING_PICKUP) {
                 canCancel = !now.isAfter(
@@ -756,10 +770,14 @@ public class OrderService {
                 ? order.getBuyer()
                 : order.getSeller();
 
-        // 5. Nhánh A: Chưa bàn giao hàng.
-// 5. Nhánh A: Chưa bàn giao hàng (gồm PENDING_PAYMENT và PENDING_PICKUP).
+        // 5. Nhánh A: Chưa bàn giao hàng (gồm PENDING_PAYMENT và PENDING_PICKUP).
         if (order.getStatus() == OrderStatus.PENDING_PAYMENT
                 || order.getStatus() == OrderStatus.PENDING_PICKUP) {
+
+            // Khóa người bán hủy đơn khi người mua đang trong thời gian thanh toán trực tuyến.
+            if (order.getStatus() == OrderStatus.PENDING_PAYMENT && !isBuyer) {
+                throw new BusinessException(ErrorCode.SELLER_CANNOT_CANCEL_PENDING_PAYMENT);
+            }
 
             boolean wasPendingPayment = order.getStatus() == OrderStatus.PENDING_PAYMENT;
 
@@ -815,6 +833,7 @@ public class OrderService {
                 cancelNotifications.add(
                         Notification.onlineOrderRefunded(order.getBuyer(), orderId)
                 );
+                orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, reason);
             }
             notificationRepository.saveAll(cancelNotifications);
 

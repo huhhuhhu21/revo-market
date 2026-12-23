@@ -41,6 +41,20 @@ public interface PurchaseRequestRepository
             @Param("buyerId") Long buyerId
     );
 
+    // Tự rút yêu cầu trả giá cũ của chính người mua khi chuyển sang mua ngay đúng giá (C01 ONLINE).
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            UPDATE purchase_requests
+               SET status = 'ENDED'
+             WHERE listing_id = :listingId
+               AND buyer_id = :buyerId
+               AND status = 'PENDING'
+            """, nativeQuery = true)
+    int endPendingForBuyerOnListing(
+            @Param("listingId") Long listingId,
+            @Param("buyerId") Long buyerId
+    );
+
     // SRS yêu cầu người mua đã có địa chỉ hiện hành hợp lệ trên users.
     // Query native tránh sửa User.java chỉ để đọc ba cột sẵn có trong MySQL.
     @Query(value = """

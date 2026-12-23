@@ -49,6 +49,22 @@ public class Notification {
         return notification;
     }
 
+    public static Notification instantBuyOrderCreated(
+            User seller,
+            Long orderId,
+            String durationText
+    ) {
+        Notification notification = new Notification();
+        notification.user = seller;
+        notification.type = "INSTANT_BUY_ORDER_CREATED";
+        notification.content =
+                "Có người mua đặt mua ngay đúng giá niêm yết. "
+                        + "Đơn hàng đang chờ thanh toán trực tuyến trong " + durationText + ".";
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+        return notification;
+    }
+
     public Long getId() { return id; }
     public User getUser() { return user; }
     public String getType() { return type; }

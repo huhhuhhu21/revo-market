@@ -84,6 +84,48 @@ public record PurchaseRequestResponse(
         );
     }
 
+    /**
+     * C01 mua ngay ONLINE đúng giá niêm yết: yêu cầu được tự động chấp nhận và tạo đơn PENDING_PAYMENT ngay.
+     */
+    public static PurchaseRequestResponse fromAutoAccepted(PurchaseRequest request, Long orderId) {
+        var listing = request.getListing();
+        var buyer = request.getBuyer();
+        var seller = listing.getSeller();
+        long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
+        long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
+        return new PurchaseRequestResponse(
+                request.getId(),
+                new ListingRef(listing.getId(), listing.getTitle(), true),
+                new Party(buyer.getId(), buyer.getFullName()),
+                new Party(seller.getId(), seller.getFullName()),
+                request.getOfferedPrice(),
+                shippingFee,
+                totalAmount,
+                request.getPaymentMethod(),
+                request.getNote(),
+                PurchaseRequestStatus.ACCEPTED,
+                new DeliveryContact(
+                        request.getRecipientName(),
+                        request.getRecipientPhone(),
+                        request.getDeliveryAddressLine(),
+                        request.getDeliveryProvince(),
+                        request.getDeliveryWard()
+                ),
+                request.getCreatedAt().atOffset(ZoneOffset.UTC),
+                request.getExpiresAt().atOffset(ZoneOffset.UTC),
+                request.getRespondedAt() == null
+                        ? null
+                        : request.getRespondedAt().atOffset(ZoneOffset.UTC),
+                orderId,
+                false,
+                false,
+                false,
+                null,
+                null,
+                null
+        );
+    }
+
 
 
 }

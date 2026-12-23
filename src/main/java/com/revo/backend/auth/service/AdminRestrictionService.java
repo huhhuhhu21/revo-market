@@ -26,6 +26,7 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
@@ -55,6 +56,7 @@ public class AdminRestrictionService {
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
     private final PaymentTransactionRepository txRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public AdminRestrictionService(
             UserRepository userRepository,
@@ -63,7 +65,8 @@ public class AdminRestrictionService {
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
-            PaymentTransactionRepository txRepository
+            PaymentTransactionRepository txRepository,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.userRepository = userRepository;
         this.restrictionRepository = restrictionRepository;
@@ -72,6 +75,7 @@ public class AdminRestrictionService {
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.txRepository = txRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     public record ReportRestrictionResult(
@@ -217,6 +221,7 @@ public class AdminRestrictionService {
                             now
                     );
                     notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+                    orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, SYSTEM_REASON);
                 }
 
                 notifications.add(

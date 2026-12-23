@@ -20,6 +20,7 @@ import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -44,6 +45,7 @@ public class AdminPickupService {
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final OrderTimeoutConfig timeoutConfig;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -53,13 +55,15 @@ public class AdminPickupService {
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
             UserRepository userRepository,
-            OrderTimeoutConfig timeoutConfig
+            OrderTimeoutConfig timeoutConfig,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.userRepository = userRepository;
         this.timeoutConfig = timeoutConfig;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -338,6 +342,7 @@ public class AdminPickupService {
                 );
             }
             notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+            orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, reason);
         }
 
         notificationRepository.saveAll(notifications);

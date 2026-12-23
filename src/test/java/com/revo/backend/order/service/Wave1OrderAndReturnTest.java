@@ -26,6 +26,7 @@ import com.revo.backend.order.job.AutoCompletionJob;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.repository.ReturnRequestRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
@@ -88,7 +89,8 @@ class Wave1OrderAndReturnTest {
                 150_000L
         ));
 
-        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L);
+        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L);
+        OrderPaymentEmailService orderPaymentEmailService = mock(OrderPaymentEmailService.class);
 
         orderService = new OrderService(
                 orderRepository,
@@ -96,7 +98,8 @@ class Wave1OrderAndReturnTest {
                 notificationRepository,
                 timeoutConfig,
                 txRepository,
-                userRepository
+                userRepository,
+                orderPaymentEmailService
         );
         returnRequestService = new ReturnRequestService(
                 orderRepository,
@@ -135,7 +138,8 @@ class Wave1OrderAndReturnTest {
                 locationService,
                 shippingFeeService,
                 platformFeeService,
-                new ContactLeakFilter()
+                new ContactLeakFilter(),
+                orderPaymentEmailService
         );
     }
 

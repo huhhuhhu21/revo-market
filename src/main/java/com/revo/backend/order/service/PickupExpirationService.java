@@ -14,6 +14,7 @@ import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,17 +32,20 @@ public class PickupExpirationService {
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
     private final OrderTimeoutConfig timeoutConfig;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public PickupExpirationService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
-            OrderTimeoutConfig timeoutConfig
+            OrderTimeoutConfig timeoutConfig,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
         this.timeoutConfig = timeoutConfig;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     @Transactional
@@ -158,6 +162,7 @@ public class PickupExpirationService {
                     now
             );
             notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+            orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, cancelReason);
         }
 
         // 10. Thông báo cho người mua và người bán.

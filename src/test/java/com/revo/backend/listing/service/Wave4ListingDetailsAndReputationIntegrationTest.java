@@ -381,10 +381,10 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "CANCELED", "NO_COLLECTION", "DELIVERY_FAILED");
 
-        // Tạo bài đăng mới cho seller và kiểm tra B03
+        // Tạo bài đăng mới cho seller (niêm yết 2.500.000 để cả đề xuất 1.000.000 COD và 2.000.000 ONLINE đều <= giá niêm yết và ở trạng thái PENDING)
         String uploadToken = uploadListingPng(sellerId);
         ListingDetailResponse listing = listingService.create(sellerId, buildCreateReq(
-                categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
+                categoryId, uploadToken, 2_500_000L, ItemCondition.USED, ConditionGrade.GOOD,
                 "Dell", WarrantyType.NONE, null, null, false, null, true
         ));
 
@@ -478,11 +478,41 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
             String knownDefects,
             boolean allowNegotiation
     ) {
+        return buildCreateReq(
+                categoryId,
+                uploadToken,
+                1_000_000L,
+                itemCondition,
+                conditionGrade,
+                brand,
+                warrantyType,
+                warrantyUntil,
+                includedAccessories,
+                hasDefects,
+                knownDefects,
+                allowNegotiation
+        );
+    }
+
+    private CreateListingRequest buildCreateReq(
+            Long categoryId,
+            String uploadToken,
+            long listedPrice,
+            ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            boolean hasDefects,
+            String knownDefects,
+            boolean allowNegotiation
+    ) {
         return new CreateListingRequest(
                 "Sản phẩm kiểm thử",
                 "Mô tả chi tiết sản phẩm sạch",
                 categoryId,
-                BigDecimal.valueOf(1_000_000L),
+                BigDecimal.valueOf(listedPrice),
                 itemCondition,
                 conditionGrade,
                 brand,

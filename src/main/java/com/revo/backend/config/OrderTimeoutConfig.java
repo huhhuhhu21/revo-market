@@ -13,6 +13,8 @@ public class OrderTimeoutConfig {
     private final long autoCompleteMinutes;
     private final long codSettleMinutes;
     private final long paymentMinutes;
+    private final long instantBuyPaymentMinutes;
+    private final long vnpayLinkMinutes;
 
     public OrderTimeoutConfig(
             @Value("${app.timeout.purchase-request-minutes:2880}") long purchaseRequestMinutes,
@@ -22,7 +24,9 @@ public class OrderTimeoutConfig {
             @Value("${app.timeout.return-handover-minutes:2880}") long returnHandoverMinutes,
             @Value("${app.timeout.auto-complete-minutes:2880}") long autoCompleteMinutes,
             @Value("${app.timeout.cod-settle-minutes:4320}") long codSettleMinutes,
-            @Value("${app.timeout.payment-minutes:15}") long paymentMinutes
+            @Value("${app.timeout.payment-minutes:720}") long paymentMinutes,
+            @Value("${app.timeout.instant-buy-payment-minutes:15}") long instantBuyPaymentMinutes,
+            @Value("${app.timeout.vnpay-link-minutes:15}") long vnpayLinkMinutes
     ) {
         this.purchaseRequestMinutes = requirePositive(purchaseRequestMinutes, "app.timeout.purchase-request-minutes");
         this.pickupDeadlineMinutes = requirePositive(pickupDeadlineMinutes, "app.timeout.pickup-deadline-minutes");
@@ -35,6 +39,14 @@ public class OrderTimeoutConfig {
         this.autoCompleteMinutes = requirePositive(autoCompleteMinutes, "app.timeout.auto-complete-minutes");
         this.codSettleMinutes = requirePositive(codSettleMinutes, "app.timeout.cod-settle-minutes");
         this.paymentMinutes = requirePositive(paymentMinutes, "app.timeout.payment-minutes");
+        this.instantBuyPaymentMinutes = requirePositive(
+                instantBuyPaymentMinutes,
+                "app.timeout.instant-buy-payment-minutes"
+        );
+        this.vnpayLinkMinutes = requirePositive(
+                vnpayLinkMinutes,
+                "app.timeout.vnpay-link-minutes"
+        );
     }
 
     private static long requirePositive(long value, String propertyName) {
@@ -54,6 +66,14 @@ public class OrderTimeoutConfig {
 
     public long getPaymentMinutes() {
         return paymentMinutes;
+    }
+
+    public long getInstantBuyPaymentMinutes() {
+        return instantBuyPaymentMinutes;
+    }
+
+    public long getVnpayLinkMinutes() {
+        return vnpayLinkMinutes;
     }
 
     public static String formatDuration(long minutes) {

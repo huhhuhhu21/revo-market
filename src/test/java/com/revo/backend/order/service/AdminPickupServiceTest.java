@@ -18,6 +18,7 @@ import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -41,6 +42,7 @@ class AdminPickupServiceTest {
     private ListingRepository listingRepository;
     private NotificationRepository notificationRepository;
     private UserRepository userRepository;
+    private OrderPaymentEmailService orderPaymentEmailService;
     private AdminPickupService service;
 
     @BeforeEach
@@ -49,16 +51,18 @@ class AdminPickupServiceTest {
         listingRepository = mock(ListingRepository.class);
         notificationRepository = mock(NotificationRepository.class);
         userRepository = mock(UserRepository.class);
+        orderPaymentEmailService = mock(OrderPaymentEmailService.class);
 
         OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(
-                2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L
+                2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L
         );
         service = new AdminPickupService(
                 orderRepository,
                 listingRepository,
                 notificationRepository,
                 userRepository,
-                timeoutConfig
+                timeoutConfig,
+                orderPaymentEmailService
         );
     }
 
@@ -160,6 +164,7 @@ class AdminPickupServiceTest {
         assertEquals(3, sent.size());
         assertEquals(2, sent.stream().filter(n -> "ORDER_PICKUP_FAILED".equals(n.getType())).count());
         assertEquals(1, sent.stream().filter(n -> "COD_REFUNDED".equals(n.getType())).count());
+        verify(orderPaymentEmailService).scheduleOnlineOrderRefundedEmail(order, "Người bán từ chối bàn giao hàng");
     }
 
     @Test

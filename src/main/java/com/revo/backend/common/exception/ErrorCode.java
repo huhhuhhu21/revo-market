@@ -829,6 +829,14 @@ public enum ErrorCode {
             HttpStatus.CONFLICT,
             "Đơn hàng chưa đủ điều kiện quyết toán COD."
     ),
+    OFFERED_PRICE_EXCEEDS_LISTED_PRICE(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Giá đề xuất không được cao hơn giá niêm yết của sản phẩm."
+    ),
+    SELLER_CANNOT_CANCEL_PENDING_PAYMENT(
+            HttpStatus.FORBIDDEN,
+            "Người bán không thể hủy đơn hàng đang chờ người mua thanh toán trực tuyến."
+    ),
 
     METHOD_NOT_ALLOWED(
             HttpStatus.METHOD_NOT_ALLOWED,

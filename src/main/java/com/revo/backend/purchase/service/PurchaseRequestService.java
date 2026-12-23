@@ -51,6 +51,7 @@ import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
 
 import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import com.revo.backend.purchase.dto.AcceptPurchaseRequestResponse;
 
 @Service
@@ -70,6 +71,7 @@ public class PurchaseRequestService {
     private final ShippingFeeService shippingFeeService;
     private final PlatformFeeService platformFeeService;
     private final ContactLeakFilter contactLeakFilter;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public PurchaseRequestService(
             UserRepository userRepository,
@@ -81,7 +83,8 @@ public class PurchaseRequestService {
             LocationService locationService,
             ShippingFeeService shippingFeeService,
             PlatformFeeService platformFeeService,
-            ContactLeakFilter contactLeakFilter
+            ContactLeakFilter contactLeakFilter,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.userRepository = userRepository;
         this.listingRepository = listingRepository;
@@ -93,6 +96,7 @@ public class PurchaseRequestService {
         this.shippingFeeService = shippingFeeService;
         this.platformFeeService = platformFeeService;
         this.contactLeakFilter = contactLeakFilter;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     public record AcceptResult(
@@ -184,26 +188,27 @@ public class PurchaseRequestService {
             throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
         }
 
-        // Nếu bài đăng không cho phép trả giá, yêu cầu mua phải đặt đúng giá niêm yết.
-        if (!listing.isAllowNegotiation()
-                && !input.offeredPrice().equals(listing.getListedPrice())) {
-            throw new BusinessException(ErrorCode.NEGOTIATION_NOT_ALLOWED);
-        }
-
         if (seller == null
                 || !isEligible(seller)
                 || listingRepository.countActiveOrders(listing.getId()) > 0) {
             throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
         }
 
+        // Chặn trả giá cao hơn giá niêm yết cho cả COD lẫn ONLINE.
+        if (input.offeredPrice() > listing.getListedPrice()) {
+            throw new BusinessException(ErrorCode.OFFERED_PRICE_EXCEEDS_LISTED_PRICE);
+        }
+
+        // Nếu bài đăng không cho phép trả giá, yêu cầu mua phải đặt đúng giá niêm yết.
+        if (!listing.isAllowNegotiation()
+                && !input.offeredPrice().equals(listing.getListedPrice())) {
+            throw new BusinessException(ErrorCode.NEGOTIATION_NOT_ALLOWED);
+        }
+
         // SQL DATETIME(3) lưu UTC; đúng mốc expires_at vẫn chưa bị hết hạn.
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
         purchaseRequestRepository.expirePendingForListing(listing.getId(), now);
-
-        if (purchaseRequestRepository.countPendingForBuyer(listing.getId(), buyerId) > 0) {
-            throw new BusinessException(ErrorCode.PURCHASE_REQUEST_ALREADY_PENDING);
-        }
 
         PaymentMethod paymentMethod = input.paymentMethod() == null
                 ? PaymentMethod.COD
@@ -224,6 +229,50 @@ public class PurchaseRequestService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
+        // Mua ngay trực tuyến: ONLINE & đúng giá niêm yết -> tự động chấp nhận và tạo đơn PENDING_PAYMENT 15 phút.
+        boolean instantOnlineBuy = paymentMethod == PaymentMethod.ONLINE
+                && input.offeredPrice().equals(listing.getListedPrice());
+
+        if (!instantOnlineBuy) {
+            if (purchaseRequestRepository.countPendingForBuyer(listing.getId(), buyerId) > 0) {
+                throw new BusinessException(ErrorCode.PURCHASE_REQUEST_ALREADY_PENDING);
+            }
+
+            PurchaseRequest request = PurchaseRequest.create(
+                    listing,
+                    buyer,
+                    input.offeredPrice(),
+                    shippingFee,
+                    recipientName,
+                    recipientPhone,
+                    addressLine,
+                    province,
+                    ward,
+                    note,
+                    now,
+                    timeoutConfig.getPurchaseRequestMinutes(),
+                    paymentMethod
+            );
+
+            try {
+                request = purchaseRequestRepository.saveAndFlush(request);
+            } catch (DataIntegrityViolationException ex) {
+                if (isPendingUniqueConflict(ex)) {
+                    throw new BusinessException(ErrorCode.PURCHASE_REQUEST_ALREADY_PENDING);
+                }
+                throw ex;
+            }
+
+            // Notification và yêu cầu mua commit/rollback cùng transaction.
+            notificationRepository.save(Notification.purchaseRequestReceived(seller, request.getId()));
+            return PurchaseRequestResponse.fromCreated(request);
+        }
+
+        // Nếu chính buyer này từng có yêu cầu trả giá PENDING trên bài -> tự rút về ENDED trước khi mua ngay.
+        if (purchaseRequestRepository.countPendingForBuyer(listing.getId(), buyerId) > 0) {
+            purchaseRequestRepository.endPendingForBuyerOnListing(listing.getId(), buyerId);
+        }
+
         PurchaseRequest request = PurchaseRequest.create(
                 listing,
                 buyer,
@@ -239,20 +288,41 @@ public class PurchaseRequestService {
                 timeoutConfig.getPurchaseRequestMinutes(),
                 paymentMethod
         );
+        request.accept(now);
+        request = purchaseRequestRepository.saveAndFlush(request);
 
+        listing.markInTransaction();
+        listingRepository.saveAndFlush(listing);
 
+        PlatformFeeService.PlatformFeeBreakdown platformFee =
+                platformFeeService.calculate(request.getOfferedPrice());
+        Order newOrder = Order.fromAcceptedRequest(
+                request,
+                seller,
+                platformFee,
+                now,
+                timeoutConfig.getInstantBuyPaymentMinutes()
+        );
         try {
-            request = purchaseRequestRepository.saveAndFlush(request);
+            newOrder = orderRepository.saveAndFlush(newOrder);
         } catch (DataIntegrityViolationException ex) {
-            if (isPendingUniqueConflict(ex)) {
-                throw new BusinessException(ErrorCode.PURCHASE_REQUEST_ALREADY_PENDING);
+            if (isOrderUniqueConflict(ex)) {
+                throw new BusinessException(ErrorCode.ORDER_ALREADY_EXISTS);
             }
             throw ex;
         }
 
-        // Notification và yêu cầu mua commit/rollback cùng transaction.
-        notificationRepository.save(Notification.purchaseRequestReceived(seller, request.getId()));
-        return PurchaseRequestResponse.fromCreated(request);
+        // KHÔNG gọi rejectOtherPending tại C01 mua ngay: giữ các yêu cầu PENDING của người khác
+        // để mở khóa lại nếu người mua này hủy/quá hạn 15p; chỉ REJECT khi VNPay 00/00 thành công.
+        String paymentDuration = OrderTimeoutConfig.formatDuration(
+                timeoutConfig.getInstantBuyPaymentMinutes()
+        );
+        notificationRepository.save(
+                Notification.instantBuyOrderCreated(seller, newOrder.getId(), paymentDuration)
+        );
+        orderPaymentEmailService.scheduleOrderAwaitingPaymentEmails(newOrder);
+
+        return PurchaseRequestResponse.fromAutoAccepted(request, newOrder.getId());
     }
 
     private static String requiredText(String value) {
@@ -1006,6 +1076,11 @@ public class PurchaseRequestService {
                                     + "vì sản phẩm đã có giao dịch."
                     )
             );
+        }
+
+        // 16. Gửi email bất đồng bộ sau commit nếu đơn thanh toán trực tuyến (hạn 12 giờ).
+        if (newOrder.getPaymentMethod() == PaymentMethod.ONLINE) {
+            orderPaymentEmailService.scheduleOrderAwaitingPaymentEmails(newOrder);
         }
 
         // Toàn bộ các thay đổi được commit cùng transaction.

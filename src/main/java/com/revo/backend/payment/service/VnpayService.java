@@ -4,6 +4,8 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.config.OrderTimeoutConfig;
+import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.Order;
@@ -13,6 +15,8 @@ import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.dto.CreatePaymentResponse;
 import com.revo.backend.payment.entity.PaymentTransaction;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.purchase.entity.PurchaseRequestStatus;
+import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -58,6 +62,10 @@ public class VnpayService {
     private final PaymentTransactionRepository txRepository;
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
+    private final OrderTimeoutConfig timeoutConfig;
+    private final ListingRepository listingRepository;
+    private final PurchaseRequestRepository purchaseRequestRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
     private final String tmnCode;
     private final String hashSecret;
     private final String payUrl;
@@ -68,6 +76,10 @@ public class VnpayService {
             PaymentTransactionRepository txRepository,
             NotificationRepository notificationRepository,
             UserRepository userRepository,
+            OrderTimeoutConfig timeoutConfig,
+            ListingRepository listingRepository,
+            PurchaseRequestRepository purchaseRequestRepository,
+            OrderPaymentEmailService orderPaymentEmailService,
             @Value("${app.vnpay.tmn-code}") String tmnCode,
             @Value("${app.vnpay.hash-secret}") String hashSecret,
             @Value("${app.vnpay.pay-url}") String payUrl,
@@ -89,6 +101,10 @@ public class VnpayService {
         this.txRepository = txRepository;
         this.notificationRepository = notificationRepository;
         this.userRepository = userRepository;
+        this.timeoutConfig = timeoutConfig;
+        this.listingRepository = listingRepository;
+        this.purchaseRequestRepository = purchaseRequestRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
         this.tmnCode = tmnCode;
         this.hashSecret = hashSecret;
         this.payUrl = payUrl;
@@ -140,6 +156,12 @@ public class VnpayService {
             throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
         }
 
+        // Tách tuổi thọ riêng cho từng link VNPay (tối đa vnpayLinkMinutes = 15p), không vượt quá hạn đơn hàng.
+        LocalDateTime maxLinkExpiresAt = nowUtc.plusMinutes(timeoutConfig.getVnpayLinkMinutes());
+        LocalDateTime txExpiresAtUtc = expiresAtUtc.isBefore(maxLinkExpiresAt)
+                ? expiresAtUtc
+                : maxLinkExpiresAt;
+
         // Thu tổng tiền đơn hàng gồm giá giao dịch + phí giao hàng (codAmount).
         long payableAmount = order.getCodAmount();
         long vnpAmount;
@@ -152,14 +174,14 @@ public class VnpayService {
         // Gắn hậu tố 8 ký tự hex ngẫu nhiên để chống trùng txn_ref khi tạo cùng mili-giây
         String txnRef = "REVO" + orderId + "T" + System.currentTimeMillis() + "R" + randomHex(4);
         PaymentTransaction tx = PaymentTransaction.createVnpay(
-                order, txnRef, expiresAtUtc
+                order, txnRef, txExpiresAtUtc
         );
         txRepository.saveAndFlush(tx);
 
         // VNPay yêu cầu mốc thời gian theo múi giờ Việt Nam (GMT+7)
         ZonedDateTime createVn = nowUtc.atZone(ZoneOffset.UTC)
                 .withZoneSameInstant(VN_ZONE);
-        ZonedDateTime expireVn = expiresAtUtc.atZone(ZoneOffset.UTC)
+        ZonedDateTime expireVn = txExpiresAtUtc.atZone(ZoneOffset.UTC)
                 .withZoneSameInstant(VN_ZONE);
 
         Map<String, String> params = new TreeMap<>();
@@ -185,7 +207,7 @@ public class VnpayService {
                 orderId, txnRef, "VNPAY",
                 payableAmount,
                 fullUrl,
-                expiresAtUtc.atOffset(ZoneOffset.UTC)
+                txExpiresAtUtc.atOffset(ZoneOffset.UTC)
         );
     }
 
@@ -347,6 +369,7 @@ public class VnpayService {
                 ));
             }
             notificationRepository.saveAll(alerts);
+            orderPaymentEmailService.scheduleLatePaymentRefundRequiredEmail(order, txnRef);
 
             // Transaction commit bình thường; trả 02 để VNPay dừng retry và return URL biết rõ REFUND_REQUIRED
             return new VnpayCallbackResult(
@@ -374,10 +397,38 @@ public class VnpayService {
                 now
         );
 
-        notificationRepository.saveAll(List.of(
-                Notification.paymentSucceeded(order.getBuyer(), order.getId(), true),
-                Notification.paymentSucceeded(order.getSeller(), order.getId(), false)
-        ));
+        // Khóa ProductListing sau Order (thứ tự Order -> Listing chống deadlock) để từ chối
+        // các yêu cầu PENDING còn lại (hoãn từ luồng mua ngay C01 ONLINE).
+        Long listingId = order.getListing().getId();
+        listingRepository.findByIdForUpdate(listingId);
+        purchaseRequestRepository.expirePendingForListing(listingId, now);
+        Long acceptedRequestId = order.getPurchaseRequest().getId();
+        List<Object[]> otherRecipients = purchaseRequestRepository.findOtherPendingRecipients(
+                listingId,
+                acceptedRequestId,
+                PurchaseRequestStatus.PENDING
+        );
+
+        List<Notification> notifications = new ArrayList<>();
+        notifications.add(Notification.paymentSucceeded(order.getBuyer(), order.getId(), true));
+        notifications.add(Notification.paymentSucceeded(order.getSeller(), order.getId(), false));
+
+        if (!otherRecipients.isEmpty()) {
+            purchaseRequestRepository.rejectOtherPending(listingId, acceptedRequestId);
+            for (Object[] row : otherRecipients) {
+                Long otherRequestId = ((Number) row[0]).longValue();
+                Long otherBuyerId = ((Number) row[1]).longValue();
+                User otherBuyer = userRepository.getReferenceById(otherBuyerId);
+                notifications.add(Notification.purchaseRequestUpdated(
+                        otherBuyer,
+                        otherRequestId,
+                        "Yêu cầu mua của bạn đã bị từ chối vì sản phẩm đã được thanh toán."
+                ));
+            }
+        }
+        notificationRepository.saveAll(notifications);
+
+        orderPaymentEmailService.schedulePaymentSucceededEmails(order, txnRef);
 
         return new VnpayCallbackResult(
                 "00", "Confirm Success", tx.getStatus().name(), order.getStatus().name()

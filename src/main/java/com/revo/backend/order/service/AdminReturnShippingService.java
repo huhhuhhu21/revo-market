@@ -18,6 +18,7 @@ import com.revo.backend.order.entity.Order;
 import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -38,17 +39,20 @@ public class AdminReturnShippingService {
     private final ListingRepository listingRepository;
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public AdminReturnShippingService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             UserRepository userRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -331,6 +335,7 @@ public class AdminReturnShippingService {
                     recordedAt
             );
             notifications.add(Notification.onlineOrderRefunded(order.getBuyer(), orderId));
+            orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, cancelReason);
         }
 
         notifications.add(

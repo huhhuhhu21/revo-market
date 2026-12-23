@@ -11,6 +11,7 @@ import com.revo.backend.order.entity.OrderCancelCode;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
+import com.revo.backend.payment.service.OrderPaymentEmailService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,17 +29,20 @@ public class PaymentExpirationService {
     private final ListingRepository listingRepository;
     private final PaymentTransactionRepository txRepository;
     private final NotificationRepository notificationRepository;
+    private final OrderPaymentEmailService orderPaymentEmailService;
 
     public PaymentExpirationService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             PaymentTransactionRepository txRepository,
-            NotificationRepository notificationRepository
+            NotificationRepository notificationRepository,
+            OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.txRepository = txRepository;
         this.notificationRepository = notificationRepository;
+        this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     @Transactional
@@ -114,6 +118,7 @@ public class PaymentExpirationService {
                 Notification.orderCancellation(order.getBuyer(), orderId, false),
                 Notification.orderCancellation(order.getSeller(), orderId, false)
         ));
+        orderPaymentEmailService.schedulePaymentExpiredEmails(order);
 
         return true;
     }

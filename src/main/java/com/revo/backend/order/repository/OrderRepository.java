@@ -1083,7 +1083,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                               AND cancel_code = 'DELIVERY_FAILED'
                               THEN 1 ELSE 0 END), 0) AS delivery_failed_count,
             COALESCE(SUM(CASE WHEN status = 'CANCELED'
-                              AND cancel_code IN ('DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
+                              AND cancel_code IN ('BUYER_CANCEL_BEFORE_PICKUP', 'DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
                               THEN 1 ELSE 0 END), 0) AS buyer_fault_canceled_count
         FROM orders
         WHERE buyer_id = :userId
@@ -1116,7 +1116,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
         COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN status = 'CANCELED' AND cancel_code = 'DELIVERY_FAILED' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN status = 'CANCELED'
-            AND cancel_code IN ('DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
+            AND cancel_code IN ('BUYER_CANCEL_BEFORE_PICKUP', 'DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
             THEN 1 ELSE 0 END), 0)
     FROM orders
     WHERE buyer_id IN (:buyerIds)
