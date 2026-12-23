@@ -27,12 +27,13 @@ public interface ReturnRequestRepository
         ORDER BY
             CASE r.status
                 WHEN 'PENDING' THEN 0
-                WHEN 'AWAITING_HANDOVER' THEN 1
-                WHEN 'RETURNING' THEN 2
-                WHEN 'REJECTED' THEN 3
-                WHEN 'HANDOVER_EXPIRED' THEN 4
-                WHEN 'RETURNED' THEN 5
-                ELSE 6
+                WHEN 'PENDING_SELLER_RESPONSE' THEN 1
+                WHEN 'AWAITING_HANDOVER' THEN 2
+                WHEN 'RETURNING' THEN 3
+                WHEN 'REJECTED' THEN 4
+                WHEN 'HANDOVER_EXPIRED' THEN 5
+                WHEN 'RETURNED' THEN 6
+                ELSE 7
             END ASC,
             r.created_at ASC,
             r.id ASC
@@ -91,6 +92,26 @@ public interface ReturnRequestRepository
 
     default List<Long> findExpiredHandoverIds(LocalDateTime now) {
         return findExpiredHandoverIds(now, 0L);
+    }
+
+    @Query(value = """
+    SELECT r.id
+    FROM return_requests r
+    WHERE r.status = 'PENDING_SELLER_RESPONSE'
+      AND r.seller_responded_at IS NULL
+      AND r.seller_response_deadline IS NOT NULL
+      AND r.seller_response_deadline < :now
+      AND r.id > :afterId
+    ORDER BY r.id ASC
+    LIMIT 100
+    """, nativeQuery = true)
+    List<Long> findExpiredSellerResponseIds(
+            @Param("now") LocalDateTime now,
+            @Param("afterId") Long afterId
+    );
+
+    default List<Long> findExpiredSellerResponseIds(LocalDateTime now) {
+        return findExpiredSellerResponseIds(now, 0L);
     }
 
 }

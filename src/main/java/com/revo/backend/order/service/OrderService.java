@@ -497,6 +497,12 @@ public class OrderService {
                         && order.getCodStatus() == CodStatus.HELD
                         && returnRequestId == null;
 
+        boolean canSettleCod =
+                isAdmin
+                        && order.getStatus() == OrderStatus.COMPLETED
+                        && order.getCodStatus() == CodStatus.HELD
+                        && !conditions.activeReturn();
+
         // 10. Xác định người hủy nếu đã có.
         OrderDetailResponse.CancelActor canceledBy = null;
 
@@ -591,7 +597,8 @@ public class OrderService {
                 canPay,
                 canCancel,
                 canConfirmCompletion,
-                canRequestReturn
+                canRequestReturn,
+                canSettleCod
         );
     }
 

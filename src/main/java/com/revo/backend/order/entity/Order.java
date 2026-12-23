@@ -501,6 +501,32 @@ public class Order {
         // codCollectedAt
     }
 
+    /**
+     * D06b - ADMIN quyết toán COD thủ công cho đơn COMPLETED còn HELD, bỏ qua ngưỡng chờ 72h.
+     */
+    public void settleCodManually(LocalDateTime now) {
+        if (status != OrderStatus.COMPLETED
+                || completedAt == null
+                || deliveredAt == null
+                || now == null
+                || now.isBefore(deliveredAt)
+                || now.isBefore(completedAt)
+                || codStatus != CodStatus.HELD
+                || codCollectedAt == null
+                || now.isBefore(codCollectedAt)
+                || codSettledAt != null
+                || codRefundedAt != null
+                || canceledAt != null) {
+            throw new IllegalStateException(
+                    "Order is not eligible for manual COD settlement"
+            );
+        }
+
+        this.codStatus = CodStatus.SETTLED;
+        this.codSettledAt = now;
+        this.updatedAt = now;
+    }
+
     public boolean isValidPreDeliveryPaymentState() {
         if (paymentMethod == PaymentMethod.ONLINE) {
             return codStatus == CodStatus.HELD && codCollectedAt != null;

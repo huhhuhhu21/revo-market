@@ -499,7 +499,12 @@ CREATE TABLE `return_requests` (
   `buyer_id` bigint unsigned NOT NULL,
   `reason` text COLLATE utf8mb4_0900_as_ci NOT NULL,
   `evidence_images` json NOT NULL,
-  `status` varchar(32) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'PENDING',
+  `status` varchar(32) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'PENDING_SELLER_RESPONSE',
+  `seller_response_action` varchar(16) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
+  `seller_response` text COLLATE utf8mb4_0900_as_ci,
+  `seller_evidence_images` json DEFAULT NULL,
+  `seller_responded_at` datetime(3) DEFAULT NULL,
+  `seller_response_deadline` datetime(3) NOT NULL,
   `processed_by` bigint unsigned DEFAULT NULL,
   `admin_reason` text COLLATE utf8mb4_0900_as_ci,
   `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -511,14 +516,17 @@ CREATE TABLE `return_requests` (
   UNIQUE KEY `uq_returns_order` (`order_id`),
   KEY `idx_returns_buyer` (`buyer_id`,`created_at`),
   KEY `idx_returns_status` (`status`,`created_at`),
+  KEY `idx_returns_seller_deadline` (`status`,`seller_response_deadline`),
   KEY `idx_returns_processed_by` (`processed_by`),
   KEY `fk_returns_order_buyer` (`order_id`,`buyer_id`),
   CONSTRAINT `fk_returns_order_buyer` FOREIGN KEY (`order_id`, `buyer_id`) REFERENCES `orders` (`id`, `buyer_id`),
   CONSTRAINT `fk_returns_processed_by` FOREIGN KEY (`processed_by`) REFERENCES `users` (`id`),
-  CONSTRAINT `chk_returns_decision` CHECK ((((`status` <> _utf8mb4'REJECTED') or ((`processed_by` is not null) and (`processed_at` is not null) and (`admin_reason` is not null) and (char_length(trim(`admin_reason`)) > 0))) and ((`status` <> _utf8mb4'AWAITING_HANDOVER') or ((`processed_by` is not null) and (`processed_at` is not null) and (`return_deadline` is not null))) and ((`status` <> _utf8mb4'RETURNING') or (`handed_over_at` is not null)) and ((`status` <> _utf8mb4'RETURNED') or (`returned_at` is not null)))),
+  CONSTRAINT `chk_returns_decision` CHECK ((((`status` <> _utf8mb4'REJECTED') or ((`processed_by` is not null) and (`processed_at` is not null) and (`admin_reason` is not null) and (char_length(trim(`admin_reason`)) > 0))) and ((`status` <> _utf8mb4'AWAITING_HANDOVER') or ((`return_deadline` is not null) and (((`processed_by` is not null) and (`processed_at` is not null)) or ((`seller_response_action` = _utf8mb4'AGREE') and (`seller_responded_at` is not null))))) and ((`status` <> _utf8mb4'RETURNING') or (`handed_over_at` is not null)) and ((`status` <> _utf8mb4'RETURNED') or (`returned_at` is not null)))),
   CONSTRAINT `chk_returns_images` CHECK (((json_type(`evidence_images`) = _utf8mb4'ARRAY') and (json_length(`evidence_images`) between 1 and 5))),
   CONSTRAINT `chk_returns_reason` CHECK ((char_length(trim(`reason`)) > 0)),
-  CONSTRAINT `chk_returns_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'AWAITING_HANDOVER',_utf8mb4'RETURNING',_utf8mb4'RETURNED',_utf8mb4'REJECTED',_utf8mb4'HANDOVER_EXPIRED')))
+  CONSTRAINT `chk_returns_seller_deadline` CHECK ((`seller_response_deadline` >= `created_at`)),
+  CONSTRAINT `chk_returns_seller_response` CHECK ((((`seller_response_action` is null) and (`seller_responded_at` is null) and (`seller_response` is null) and (`seller_evidence_images` is null)) or ((`seller_response_action` = _utf8mb4'AGREE') and (`seller_responded_at` is not null) and (`seller_evidence_images` is null)) or ((`seller_response_action` = _utf8mb4'DISPUTE') and (`seller_responded_at` is not null) and (`seller_response` is not null) and (char_length(trim(`seller_response`)) > 0) and ((`seller_evidence_images` is null) or ((json_type(`seller_evidence_images`) = _utf8mb4'ARRAY') and (json_length(`seller_evidence_images`) <= 5)))))),
+  CONSTRAINT `chk_returns_status` CHECK ((`status` in (_utf8mb4'PENDING_SELLER_RESPONSE',_utf8mb4'PENDING',_utf8mb4'AWAITING_HANDOVER',_utf8mb4'RETURNING',_utf8mb4'RETURNED',_utf8mb4'REJECTED',_utf8mb4'HANDOVER_EXPIRED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=18 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 

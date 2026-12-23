@@ -135,6 +135,83 @@ public class Notification {
         return notification;
     }
 
+    public static Notification returnRequestReceivedForSeller(
+            User seller,
+            Long returnId,
+            String responseDuration
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = seller;
+        notification.type = "RETURN_REQUEST_RECEIVED";
+        notification.content =
+                "Người mua đã gửi yêu cầu trả hàng. "
+                        + "Vui lòng phản hồi (đồng ý hoặc phản biện) trong " + responseDuration + ".";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
+    public static Notification returnSellerAgreed(
+            User buyer,
+            Long returnId,
+            String handoverDuration
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = buyer;
+        notification.type = "RETURN_SELLER_AGREED";
+        notification.content =
+                "Người bán đã đồng ý yêu cầu trả hàng. "
+                        + "Vui lòng bàn giao hàng trong " + handoverDuration + ".";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
+    public static Notification returnSellerDisputed(
+            User buyer,
+            Long returnId
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = buyer;
+        notification.type = "RETURN_SELLER_DISPUTED";
+        notification.content =
+                "Người bán đã gửi phản biện cho yêu cầu trả hàng. "
+                        + "Quản trị viên sẽ xem xét và quyết định.";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
+    public static Notification returnSellerResponseExpired(
+            User recipient,
+            Long returnId,
+            boolean isBuyer
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = recipient;
+        notification.type = "RETURN_SELLER_RESPONSE_EXPIRED";
+        notification.content = isBuyer
+                ? "Người bán đã quá hạn phản hồi yêu cầu trả hàng. "
+                + "Yêu cầu đã được chuyển lên quản trị viên xem xét."
+                : "Bạn đã quá hạn phản hồi yêu cầu trả hàng. "
+                + "Yêu cầu đã được chuyển lên quản trị viên xem xét.";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
     public static Notification returnApproved(
             User recipient,
             Long returnId,

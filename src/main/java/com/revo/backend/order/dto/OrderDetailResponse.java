@@ -57,7 +57,8 @@ public record OrderDetailResponse(
         boolean canPay,
         boolean canCancel,
         boolean canConfirmCompletion,
-        boolean canRequestReturn
+        boolean canRequestReturn,
+        boolean canSettleCod
 ) {
 
     public record CancelActor(

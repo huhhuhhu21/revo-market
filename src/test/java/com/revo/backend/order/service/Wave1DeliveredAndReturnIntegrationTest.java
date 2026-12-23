@@ -180,7 +180,7 @@ class Wave1DeliveredAndReturnIntegrationTest {
                 )
         );
         assertTrue(created.created());
-        assertEquals(ReturnStatus.PENDING, created.response().status());
+        assertEquals(ReturnStatus.PENDING_SELLER_RESPONSE, created.response().status());
         assertEquals(orderId, created.response().orderId());
 
         String dbReturnStatus = jdbc.queryForObject(
@@ -188,7 +188,7 @@ class Wave1DeliveredAndReturnIntegrationTest {
                 String.class,
                 orderId
         );
-        assertEquals("PENDING", dbReturnStatus);
+        assertEquals("PENDING_SELLER_RESPONSE", dbReturnStatus);
     }
 
     @Test
@@ -251,7 +251,7 @@ class Wave1DeliveredAndReturnIntegrationTest {
                 new CreateReturnRequest("Máy không lên nguồn", List.of(new CreateReturnRequest.EvidenceImage(uploaded.uploadToken())))
         );
         assertTrue(returnResult.created());
-        assertEquals(ReturnStatus.PENDING, returnResult.response().status());
+        assertEquals(ReturnStatus.PENDING_SELLER_RESPONSE, returnResult.response().status());
     }
 
     @Test

@@ -161,6 +161,7 @@ public interface ListingRepository
     JOIN return_requests r ON r.order_id = o.id
     WHERE o.listing_id = :listingId
       AND r.status IN (
+          'PENDING_SELLER_RESPONSE',
           'PENDING',
           'AWAITING_HANDOVER',
           'RETURNING'

@@ -33,6 +33,7 @@ public record AdminOrderPageResponse(
             OffsetDateTime pickedUpAt,
             OffsetDateTime deliveredAt,
             boolean hasCancellationPending,
+            boolean canSettleCod,
 
             OffsetDateTime createdAt
     ) {}

@@ -51,7 +51,7 @@ class AdminPickupServiceTest {
         userRepository = mock(UserRepository.class);
 
         OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(
-                2880L, 2880L, 2880L, 2880L, 2880L, 4320L, 15L
+                2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L
         );
         service = new AdminPickupService(
                 orderRepository,

@@ -88,7 +88,7 @@ class Wave1OrderAndReturnTest {
                 150_000L
         ));
 
-        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 2880L, 2880L, 4320L, 15L);
+        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L);
 
         orderService = new OrderService(
                 orderRepository,
@@ -223,7 +223,7 @@ class Wave1OrderAndReturnTest {
                 new CreateReturnRequest("Sản phẩm lỗi màn hình", List.of(new CreateReturnRequest.EvidenceImage("tok-1")))
         );
         assertTrue(result.created());
-        assertEquals(ReturnStatus.PENDING, result.response().status());
+        assertEquals(ReturnStatus.PENDING_SELLER_RESPONSE, result.response().status());
 
         // 4. CodSettlementService và Order.settleCod KHÔNG quyết toán COD khi deliveredAt quá 72h nhưng deliveredRecordedAt chưa đủ 72h.
         Order completedOrder = makeOrder(102L, request, listing, buyer, seller, OrderStatus.COMPLETED, CodStatus.HELD, now.minusHours(90));
@@ -308,7 +308,7 @@ class Wave1OrderAndReturnTest {
         );
         assertTrue(created.created());
         assertEquals(702L, created.response().id());
-        assertEquals(ReturnStatus.PENDING, created.response().status());
+        assertEquals(ReturnStatus.PENDING_SELLER_RESPONSE, created.response().status());
 
         // Tài khoản chưa xác thực email vẫn bị chặn ở C09 và D01
         User unverifiedBuyer = makeUser(22L, User.Role.USER, User.Status.PENDING_VERIFICATION, false);

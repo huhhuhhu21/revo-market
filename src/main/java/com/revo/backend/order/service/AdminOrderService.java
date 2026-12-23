@@ -125,6 +125,11 @@ public class AdminOrderService {
                         );
                     }
 
+                    boolean canSettleCod =
+                            order.getStatus() == OrderStatus.COMPLETED
+                                    && order.getCodStatus() == CodStatus.HELD
+                                    && !isTrue(flags[1]);
+
                     return new AdminOrderItem(
                             order.getId(),
                             order.getBuyer().getId(),
@@ -141,6 +146,7 @@ public class AdminOrderService {
                             toUtc(order.getPickedUpAt()),
                             toUtc(order.getDeliveredAt()),
                             isTrue(flags[2]),
+                            canSettleCod,
                             toUtc(order.getCreatedAt())
                     );
                 })

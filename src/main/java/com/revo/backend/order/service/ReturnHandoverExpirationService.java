@@ -87,13 +87,13 @@ public class ReturnHandoverExpirationService {
             return false;
         }
 
-        LocalDateTime processedAt =
-                returnRequest.getProcessedAt();
+        LocalDateTime approvalTime =
+                returnRequest.getApprovalTime();
 
         LocalDateTime deadline =
                 returnRequest.getReturnDeadline();
 
-        if (processedAt == null || deadline == null) {
+        if (approvalTime == null || deadline == null) {
             throw new IllegalStateException(
                     "Missing handover deadline: "
                             + returnId

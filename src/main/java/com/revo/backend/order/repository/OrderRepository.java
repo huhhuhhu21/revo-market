@@ -77,6 +77,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                 FROM return_requests r
                 WHERE r.order_id = o.id
                   AND r.status IN (
+                      'PENDING_SELLER_RESPONSE',
                       'PENDING',
                       'AWAITING_HANDOVER',
                       'RETURNING'
@@ -380,6 +381,93 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("returnId") Long returnId,
             @Param("buyerId") Long buyerId,
             @Param("isoAt") String isoAt,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'RETURN_SELLER_AGREED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SELLER',
+            'actor_user_id', :sellerId,
+            'admin_id', NULL,
+            'return_request_id', :returnId,
+            'note', :note
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendReturnSellerAgreedEvent(
+            @Param("orderId") Long orderId,
+            @Param("returnId") Long returnId,
+            @Param("sellerId") Long sellerId,
+            @Param("isoAt") String isoAt,
+            @Param("note") String note,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'RETURN_SELLER_DISPUTED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SELLER',
+            'actor_user_id', :sellerId,
+            'admin_id', NULL,
+            'return_request_id', :returnId,
+            'reason', :reason
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendReturnSellerDisputedEvent(
+            @Param("orderId") Long orderId,
+            @Param("returnId") Long returnId,
+            @Param("sellerId") Long sellerId,
+            @Param("isoAt") String isoAt,
+            @Param("reason") String reason,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'RETURN_SELLER_RESPONSE_EXPIRED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'SYSTEM',
+            'actor_user_id', NULL,
+            'admin_id', NULL,
+            'return_request_id', :returnId,
+            'seller_response_deadline', :deadlineIso,
+            'reason', 'Qua han nguoi ban phan hoi yeu cau tra hang'
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendReturnSellerResponseExpiredEvent(
+            @Param("orderId") Long orderId,
+            @Param("returnId") Long returnId,
+            @Param("isoAt") String isoAt,
+            @Param("deadlineIso") String deadlineIso,
             @Param("now") LocalDateTime now
     );
 
@@ -798,6 +886,41 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("platformFeeAmount") Long platformFeeAmount,
             @Param("sellerPayoutAmount") Long sellerPayoutAmount,
             @Param("isoAt") String isoAt,
+            @Param("now") LocalDateTime now
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'COD_SETTLED',
+            'actual_at', :isoAt,
+            'recorded_at', :isoAt,
+            'actor_type', 'ADMIN',
+            'admin_id', :adminId,
+            'actor_user_id', NULL,
+            'seller_id', :sellerId,
+            'amount', :codAmount,
+            'platform_fee_amount', :platformFeeAmount,
+            'seller_payout_amount', :sellerPayoutAmount,
+            'note', :note
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendAdminCodSettledEvent(
+            @Param("orderId") Long orderId,
+            @Param("sellerId") Long sellerId,
+            @Param("codAmount") Long codAmount,
+            @Param("platformFeeAmount") Long platformFeeAmount,
+            @Param("sellerPayoutAmount") Long sellerPayoutAmount,
+            @Param("adminId") Long adminId,
+            @Param("isoAt") String isoAt,
+            @Param("note") String note,
             @Param("now") LocalDateTime now
     );
 

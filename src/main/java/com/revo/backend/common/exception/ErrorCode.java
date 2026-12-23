@@ -813,6 +813,22 @@ public enum ErrorCode {
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Người bán không cho phép trả giá cho sản phẩm này. Vui lòng mua đúng giá niêm yết."
     ),
+    INVALID_SELLER_RETURN_ACTION(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Hành động phản hồi trả hàng chỉ chấp nhận AGREE hoặc DISPUTE."
+    ),
+    RETURN_AWAITING_SELLER_RESPONSE(
+            HttpStatus.CONFLICT,
+            "Yêu cầu trả hàng đang trong thời gian chờ người bán phản hồi."
+    ),
+    RETURN_SELLER_RESPONSE_CLOSED(
+            HttpStatus.CONFLICT,
+            "Yêu cầu trả hàng không còn ở trạng thái chờ người bán phản hồi hoặc đã quá hạn."
+    ),
+    ORDER_NOT_SETTLABLE(
+            HttpStatus.CONFLICT,
+            "Đơn hàng chưa đủ điều kiện quyết toán COD."
+    ),
 
     METHOD_NOT_ALLOWED(
             HttpStatus.METHOD_NOT_ALLOWED,

@@ -123,7 +123,8 @@ public class AutoCompletionService {
 
             switch (returnStatus) {
 
-                case PENDING,
+                case PENDING_SELLER_RESPONSE,
+                     PENDING,
                      AWAITING_HANDOVER,
                      RETURNING -> {
                     // Đang có yêu cầu trả hàng:

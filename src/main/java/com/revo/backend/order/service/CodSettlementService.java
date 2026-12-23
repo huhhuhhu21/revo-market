@@ -109,7 +109,8 @@ public class CodSettlementService {
 
             switch (returnStatus) {
 
-                case PENDING,
+                case PENDING_SELLER_RESPONSE,
+                     PENDING,
                      AWAITING_HANDOVER,
                      RETURNING -> {
                     // Return còn xử lý:

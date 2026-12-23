@@ -38,6 +38,23 @@ public class ReturnRequest {
     @Column(name = "status", nullable = false, length = 32)
     private ReturnStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "seller_response_action", length = 16)
+    private SellerReturnAction sellerResponseAction;
+
+    @Column(name = "seller_response", columnDefinition = "TEXT")
+    private String sellerResponse;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "seller_evidence_images", columnDefinition = "json")
+    private List<String> sellerEvidenceImages;
+
+    @Column(name = "seller_responded_at")
+    private LocalDateTime sellerRespondedAt;
+
+    @Column(name = "seller_response_deadline", nullable = false)
+    private LocalDateTime sellerResponseDeadline;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "processed_by")
     private User processedBy;
@@ -67,7 +84,8 @@ public class ReturnRequest {
             User buyer,
             String reason,
             List<String> evidenceImages,
-            LocalDateTime now
+            LocalDateTime now,
+            long sellerResponseMinutes
     ) {
         ReturnRequest result = new ReturnRequest();
 
@@ -75,8 +93,9 @@ public class ReturnRequest {
         result.buyer = buyer;
         result.reason = reason;
         result.evidenceImages = List.copyOf(evidenceImages);
-        result.status = ReturnStatus.PENDING;
+        result.status = ReturnStatus.PENDING_SELLER_RESPONSE;
         result.createdAt = now;
+        result.sellerResponseDeadline = now.plusMinutes(sellerResponseMinutes);
 
         return result;
     }
@@ -133,6 +152,88 @@ public class ReturnRequest {
         return returnedAt;
     }
 
+    public SellerReturnAction getSellerResponseAction() {
+        return sellerResponseAction;
+    }
+
+    public String getSellerResponse() {
+        return sellerResponse;
+    }
+
+    public List<String> getSellerEvidenceImages() {
+        return sellerEvidenceImages;
+    }
+
+    public LocalDateTime getSellerRespondedAt() {
+        return sellerRespondedAt;
+    }
+
+    public LocalDateTime getSellerResponseDeadline() {
+        return sellerResponseDeadline;
+    }
+
+    /**
+     * Thời điểm chấp thuận yêu cầu trả hàng làm mốc bàn giao (D10 và Cron quá hạn):
+     * dùng processedAt khi ADMIN duyệt, hoặc sellerRespondedAt khi người bán chủ động AGREE.
+     */
+    public LocalDateTime getApprovalTime() {
+        return processedAt != null ? processedAt : sellerRespondedAt;
+    }
+
+    public void sellerAgree(
+            String note,
+            LocalDateTime now,
+            long handoverMinutes
+    ) {
+        if (status != ReturnStatus.PENDING_SELLER_RESPONSE
+                || sellerRespondedAt != null) {
+            throw new IllegalStateException(
+                    "Return request is not awaiting seller response"
+            );
+        }
+
+        this.sellerResponseAction = SellerReturnAction.AGREE;
+        this.sellerResponse = note;
+        this.sellerEvidenceImages = null;
+        this.sellerRespondedAt = now;
+        this.status = ReturnStatus.AWAITING_HANDOVER;
+        this.returnDeadline = now.plusMinutes(handoverMinutes);
+    }
+
+    public void sellerDispute(
+            String response,
+            List<String> evidenceImages,
+            LocalDateTime now
+    ) {
+        if (status != ReturnStatus.PENDING_SELLER_RESPONSE
+                || sellerRespondedAt != null) {
+            throw new IllegalStateException(
+                    "Return request is not awaiting seller response"
+            );
+        }
+
+        this.sellerResponseAction = SellerReturnAction.DISPUTE;
+        this.sellerResponse = response;
+        this.sellerEvidenceImages = evidenceImages == null
+                ? List.of()
+                : List.copyOf(evidenceImages);
+        this.sellerRespondedAt = now;
+        this.status = ReturnStatus.PENDING;
+    }
+
+    public void escalateToAdmin(LocalDateTime now) {
+        if (status != ReturnStatus.PENDING_SELLER_RESPONSE
+                || sellerRespondedAt != null
+                || sellerResponseDeadline == null
+                || !now.isAfter(sellerResponseDeadline)) {
+            throw new IllegalStateException(
+                    "Return request cannot be escalated to admin"
+            );
+        }
+
+        this.status = ReturnStatus.PENDING;
+    }
+
 
     public void approve(
             User admin,
@@ -155,7 +256,7 @@ public class ReturnRequest {
 
     public void recordHandover(LocalDateTime actualAt) {
         if (status != ReturnStatus.AWAITING_HANDOVER
-                || processedAt == null
+                || getApprovalTime() == null
                 || returnDeadline == null
                 || handedOverAt != null) {
             throw new IllegalStateException(
@@ -205,8 +306,9 @@ public class ReturnRequest {
     }
 
     public void expireHandover(LocalDateTime now) {
+        LocalDateTime approvalTime = getApprovalTime();
         if (status != ReturnStatus.AWAITING_HANDOVER
-                || processedAt == null
+                || approvalTime == null
                 || returnDeadline == null
                 || handedOverAt != null
                 || returnedAt != null
@@ -215,7 +317,7 @@ public class ReturnRequest {
                     "Return handover cannot be expired"
             );
         }
-        if (!returnDeadline.isAfter(processedAt)) {
+        if (!returnDeadline.isAfter(approvalTime)) {
             throw new IllegalStateException(
                     "Invalid return handover deadline"
             );

@@ -41,11 +41,14 @@ import com.revo.backend.order.dto.ReturnRequestLookupResponse;
 import com.revo.backend.order.entity.ReturnStatus;
 
 import com.revo.backend.order.dto.ApproveReturnRequest;
-import com.revo.backend.order.entity.ReturnStatus;
-
 import com.revo.backend.order.dto.AdminReturnHandoverRequest;
+import com.revo.backend.order.dto.SellerReturnResponseRequest;
+import com.revo.backend.order.entity.SellerReturnAction;
 
+import java.util.Locale;
 import java.util.Objects;
+
+import org.springframework.transaction.annotation.Isolation;
 
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.listing.repository.ListingRepository;
@@ -240,13 +243,14 @@ public class ReturnRequestService {
                 .map(ReturnEvidenceTicket::destinationKey)
                 .toList();
 
-        // 11. Tạo return_requests PENDING.
+        // 11. Tạo return_requests ở trạng thái PENDING_SELLER_RESPONSE (chờ người bán phản hồi trong 24h).
         ReturnRequest created = ReturnRequest.create(
                 order,
                 buyer,
                 reason,
                 evidenceKeys,
-                now
+                now,
+                timeoutConfig.getReturnSellerResponseMinutes()
         );
 
         created = returnRepository.saveAndFlush(created);
@@ -275,39 +279,227 @@ public class ReturnRequestService {
             );
         }
 
-        // 14. Tạo thông báo cho người bán và ADMIN.
-        List<Notification> notifications = new ArrayList<>();
-
-        notifications.add(
-                Notification.returnRequestReceived(
+        // 14. Chỉ gửi thông báo cho người bán phản hồi; chưa thông báo ADMIN tại bước D01.
+        String responseDuration = OrderTimeoutConfig.formatDuration(
+                timeoutConfig.getReturnSellerResponseMinutes()
+        );
+        notificationRepository.save(
+                Notification.returnRequestReceivedForSeller(
                         order.getSeller(),
                         created.getId(),
-                        false
+                        responseDuration
                 )
         );
-
-        List<User> admins = userRepository.findAllByRoleAndStatus(
-                User.Role.ADMIN,
-                User.Status.ACTIVE
-        );
-
-        for (User admin : admins) {
-            notifications.add(
-                    Notification.returnRequestReceived(
-                            admin,
-                            created.getId(),
-                            true
-                    )
-            );
-        }
-
-        notificationRepository.saveAll(notifications);
 
         // Không thay đổi orders.status hoặc cod_status.
         return new CreateResult(
                 buildResponse(created),
                 true
         );
+    }
+
+    /**
+     * D01b - Người bán phản hồi yêu cầu trả hàng (AGREE hoặc DISPUTE) trong cửa sổ 24h.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ReturnRequestResponse respondBySeller(
+            Long currentUserId,
+            String rawOrderId,
+            SellerReturnResponseRequest request
+    ) {
+        // 1. Kiểm tra ID đơn và hành động phản hồi.
+        Long orderId = parseOrderId(rawOrderId);
+        if (request == null || request.action() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        SellerReturnAction action;
+        try {
+            action = SellerReturnAction.valueOf(
+                    request.action().trim().toUpperCase(Locale.ROOT)
+            );
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.INVALID_SELLER_RETURN_ACTION);
+        }
+
+        // 2. Chuẩn hóa nội dung phản hồi và ràng buộc ảnh đính kèm theo từng action.
+        String responseText = request.response() == null
+                ? null
+                : request.response().trim();
+        if (responseText != null && responseText.isEmpty()) {
+            responseText = null;
+        }
+        if (responseText != null && responseText.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        List<CreateReturnRequest.EvidenceImage> rawImages = request.evidenceImages();
+        if (action == SellerReturnAction.DISPUTE) {
+            if (responseText == null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+            if (rawImages != null && rawImages.size() > 5) {
+                throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
+            }
+        } else {
+            if (rawImages != null && !rawImages.isEmpty()) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+        }
+
+        // 3. Khóa Order trước -> ReturnRequest sau để tránh deadlock với D01/D08/D09/Cron.
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+
+        // 4. Kiểm tra quyền: người ngoài nhận 404, người mua nhận 403; cho phép cả seller ACTIVE và RESTRICTED.
+        boolean isBuyer = order.getBuyer().getId().equals(currentUserId);
+        boolean isSeller = order.getSeller().getId().equals(currentUserId);
+        if (!isBuyer && !isSeller) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        if (!isSeller) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        User seller = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (seller.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (!seller.isEmailVerified()
+                || seller.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
+        }
+
+        ReturnRequest found = returnRepository.findByOrder_Id(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RETURN_REQUEST_NOT_FOUND));
+        ReturnRequest returnRequest = returnRepository.findByIdForUpdate(found.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.RETURN_REQUEST_NOT_FOUND));
+
+        // 5. Idempotency khi người bán đã phản hồi trước đó.
+        if (returnRequest.getSellerRespondedAt() != null) {
+            List<String> submittedKeys = (rawImages == null || rawImages.isEmpty())
+                    ? List.of()
+                    : validateOptionalTickets(rawImages, currentUserId, orderId, false)
+                            .stream()
+                            .map(ReturnEvidenceTicket::destinationKey)
+                            .toList();
+            List<String> existingKeys = returnRequest.getSellerEvidenceImages() == null
+                    ? List.of()
+                    : returnRequest.getSellerEvidenceImages();
+
+            if (returnRequest.getSellerResponseAction() == action
+                    && Objects.equals(returnRequest.getSellerResponse(), responseText)
+                    && Objects.equals(existingKeys, submittedKeys)) {
+                return buildResponse(returnRequest, false, true);
+            }
+            throw new BusinessException(ErrorCode.RETURN_SELLER_RESPONSE_CLOSED);
+        }
+
+        // 6. Kiểm tra trạng thái và thời hạn phản hồi của người bán.
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
+
+        if (returnRequest.getStatus() != ReturnStatus.PENDING_SELLER_RESPONSE
+                || returnRequest.getSellerResponseDeadline() == null
+                || now.isAfter(returnRequest.getSellerResponseDeadline())) {
+            throw new BusinessException(ErrorCode.RETURN_SELLER_RESPONSE_CLOSED);
+        }
+
+        // 7. Kiểm tra đơn hàng và COD vẫn đủ điều kiện trả hàng.
+        if ((order.getStatus() != OrderStatus.DELIVERED
+                && order.getStatus() != OrderStatus.COMPLETED)
+                || order.getDeliveredAt() == null
+                || order.getCodStatus() != CodStatus.HELD) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_ELIGIBLE_FOR_RETURN);
+        }
+
+        String isoAt = now.atOffset(ZoneOffset.UTC).toString();
+
+        // 8. Nhánh AGREE: bỏ qua bước ADMIN duyệt, chuyển thẳng sang AWAITING_HANDOVER.
+        if (action == SellerReturnAction.AGREE) {
+            returnRequest.sellerAgree(
+                    responseText,
+                    now,
+                    timeoutConfig.getReturnHandoverMinutes()
+            );
+            returnRepository.saveAndFlush(returnRequest);
+
+            int updated = orderRepository.appendReturnSellerAgreedEvent(
+                    orderId,
+                    returnRequest.getId(),
+                    currentUserId,
+                    isoAt,
+                    responseText,
+                    now
+            );
+            if (updated != 1) {
+                throw new IllegalStateException("Cannot append RETURN_SELLER_AGREED event");
+            }
+
+            String handoverDuration = OrderTimeoutConfig.formatDuration(
+                    timeoutConfig.getReturnHandoverMinutes()
+            );
+            notificationRepository.save(
+                    Notification.returnSellerAgreed(
+                            order.getBuyer(),
+                            returnRequest.getId(),
+                            handoverDuration
+                    )
+            );
+        } else {
+            // 9. Nhánh DISPUTE: xác thực/promote ảnh (nếu có), chuyển PENDING để ADMIN xử lý.
+            List<ReturnEvidenceTicket> tickets = (rawImages == null || rawImages.isEmpty())
+                    ? List.of()
+                    : validateOptionalTickets(rawImages, currentUserId, orderId, true);
+            List<String> evidenceKeys = tickets.stream()
+                    .map(ReturnEvidenceTicket::destinationKey)
+                    .toList();
+
+            returnRequest.sellerDispute(responseText, evidenceKeys, now);
+            returnRepository.saveAndFlush(returnRequest);
+
+            for (ReturnEvidenceTicket ticket : tickets) {
+                mediaService.promoteReturnEvidence(ticket);
+            }
+
+            int updated = orderRepository.appendReturnSellerDisputedEvent(
+                    orderId,
+                    returnRequest.getId(),
+                    currentUserId,
+                    isoAt,
+                    responseText,
+                    now
+            );
+            if (updated != 1) {
+                throw new IllegalStateException("Cannot append RETURN_SELLER_DISPUTED event");
+            }
+
+            List<Notification> notifications = new ArrayList<>();
+            notifications.add(
+                    Notification.returnSellerDisputed(
+                            order.getBuyer(),
+                            returnRequest.getId()
+                    )
+            );
+            List<User> admins = userRepository.findAllByRoleAndStatus(
+                    User.Role.ADMIN,
+                    User.Status.ACTIVE
+            );
+            for (User admin : admins) {
+                notifications.add(
+                        Notification.returnRequestReceived(
+                                admin,
+                                returnRequest.getId(),
+                                true
+                        )
+                );
+            }
+            notificationRepository.saveAll(notifications);
+        }
+
+        // 10. Trả DTO với góc nhìn người bán.
+        return buildResponse(returnRequest, false, true);
     }
 
     private List<String> resolveEvidence(
@@ -378,17 +570,58 @@ public class ReturnRequestService {
         return tickets;
     }
 
+    private List<ReturnEvidenceTicket> validateOptionalTickets(
+            List<CreateReturnRequest.EvidenceImage> images,
+            Long userId,
+            Long orderId,
+            boolean checkStorage
+    ) {
+        if (images == null || images.isEmpty()) {
+            return List.of();
+        }
+        if (images.size() > 5) {
+            throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
+        }
+
+        List<ReturnEvidenceTicket> tickets = new ArrayList<>(images.size());
+        for (CreateReturnRequest.EvidenceImage image : images) {
+            if (image == null
+                    || image.uploadToken() == null
+                    || image.uploadToken().isBlank()) {
+                throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
+            }
+            tickets.add(
+                    mediaService.validateReturnEvidenceTicket(
+                            image.uploadToken(),
+                            userId,
+                            orderId,
+                            checkStorage
+                    )
+            );
+        }
+
+        List<String> keys = tickets.stream()
+                .map(ReturnEvidenceTicket::destinationKey)
+                .toList();
+        if (new HashSet<>(keys).size() != keys.size()) {
+            throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
+        }
+
+        return tickets;
+    }
+
 
     private ReturnRequestResponse buildResponse(
             ReturnRequest returnRequest
     ) {
-        // D01 luôn trả response cho USER.
-        return buildResponse(returnRequest, false);
+        // D01 luôn trả response cho người mua.
+        return buildResponse(returnRequest, false, false);
     }
 
     private ReturnRequestResponse buildResponse(
             ReturnRequest returnRequest,
-            boolean isAdmin
+            boolean isAdmin,
+            boolean isSeller
     ) {
         // Chỉ tạo URL ảnh sau khi đã kiểm tra quyền; phòng thủ null-check danh sách bằng chứng.
         List<String> rawEvidenceImages = returnRequest.getEvidenceImages();
@@ -400,23 +633,44 @@ public class ReturnRequestService {
                         .filter(Objects::nonNull)
                         .toList();
 
-        ReturnStatus status = returnRequest.getStatus();
+        List<String> rawSellerEvidenceImages = returnRequest.getSellerEvidenceImages();
+        List<String> sellerImageUrls = rawSellerEvidenceImages == null || rawSellerEvidenceImages.isEmpty()
+                ? List.of()
+                : rawSellerEvidenceImages
+                        .stream()
+                        .map(mediaService::presignReturnEvidenceUrl)
+                        .filter(Objects::nonNull)
+                        .toList();
 
-        // Các cờ này là gợi ý cho giao diện ADMIN.
+        ReturnStatus status = returnRequest.getStatus();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        boolean sellerWindowOpen =
+                status == ReturnStatus.PENDING_SELLER_RESPONSE
+                        && returnRequest.getSellerRespondedAt() == null
+                        && returnRequest.getSellerResponseDeadline() != null
+                        && !now.isAfter(returnRequest.getSellerResponseDeadline());
+
+        boolean sellerWindowExpired =
+                status == ReturnStatus.PENDING_SELLER_RESPONSE
+                        && returnRequest.getSellerResponseDeadline() != null
+                        && now.isAfter(returnRequest.getSellerResponseDeadline());
+
+        boolean canSellerRespond = isSeller && sellerWindowOpen;
+
+        // Các cờ này là gợi ý cho giao diện ADMIN (hỗ trợ cả nhánh lazy-escalate sau hạn 24h).
         // API D08-D11 vẫn phải tự kiểm tra điều kiện.
         boolean canApprove =
-                isAdmin && status == ReturnStatus.PENDING;
+                isAdmin && (status == ReturnStatus.PENDING || sellerWindowExpired);
 
         boolean canReject =
-                isAdmin && status == ReturnStatus.PENDING;
+                isAdmin && (status == ReturnStatus.PENDING || sellerWindowExpired);
 
         boolean canRecordHandover =
                 isAdmin
                         && status == ReturnStatus.AWAITING_HANDOVER
                         && returnRequest.getReturnDeadline() != null
-                        && !LocalDateTime.now(ZoneOffset.UTC).isAfter(
-                        returnRequest.getReturnDeadline()
-                );
+                        && !now.isAfter(returnRequest.getReturnDeadline());
 
         boolean canRecordReceipt =
                 isAdmin && status == ReturnStatus.RETURNING;
@@ -441,6 +695,12 @@ public class ReturnRequestService {
                 utc(returnRequest.getReturnDeadline()),
                 utc(returnRequest.getHandedOverAt()),
                 utc(returnRequest.getReturnedAt()),
+                returnRequest.getSellerResponseAction(),
+                returnRequest.getSellerResponse(),
+                sellerImageUrls,
+                utc(returnRequest.getSellerRespondedAt()),
+                utc(returnRequest.getSellerResponseDeadline()),
+                canSellerRespond,
                 canApprove,
                 canReject,
                 canRecordHandover,
@@ -533,16 +793,17 @@ public class ReturnRequestService {
             return new ReturnRequestLookupResponse(null);
         }
 
-        // 9. Có yêu cầu: trả đầy đủ dữ liệu theo quyền.
+        // 9. Có yêu cầu: trả đầy đủ dữ liệu theo quyền (kèm cờ canSellerRespond cho seller).
+        boolean isSeller = !isAdmin && order.getSeller().getId().equals(currentUserId);
         return new ReturnRequestLookupResponse(
-                buildResponse(returnRequest, isAdmin)
+                buildResponse(returnRequest, isAdmin, isSeller)
         );
     }
 
     ReturnRequestResponse toAdminResponse(
             ReturnRequest returnRequest
     ) {
-        return buildResponse(returnRequest, true);
+        return buildResponse(returnRequest, true, false);
     }
 
     @Transactional
@@ -600,11 +861,12 @@ public class ReturnRequestService {
                         ErrorCode.RETURN_REQUEST_NOT_FOUND
                 ));
 
-        // 7. Kiểm tra gửi lại cùng yêu cầu phê duyệt.
+        // 7. Kiểm tra gửi lại cùng yêu cầu phê duyệt của ADMIN (tránh nhầm với trường hợp seller AGREE).
         if (returnRequest.getStatus()
                 == ReturnStatus.AWAITING_HANDOVER) {
 
-            if (Objects.equals(
+            if (returnRequest.getProcessedAt() != null
+                    && Objects.equals(
                     returnRequest.getAdminReason(),
                     note
             )) {
@@ -616,6 +878,33 @@ public class ReturnRequestService {
             throw new BusinessException(
                     ErrorCode.RETURN_NOT_PENDING
             );
+        }
+
+        LocalDateTime now =
+                LocalDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(ChronoUnit.MILLIS);
+
+        // 7b. Xử lý khi yêu cầu đang chờ người bán phản hồi (chặn trong hạn 24h, lazy-escalate nếu đã quá hạn).
+        if (returnRequest.getStatus() == ReturnStatus.PENDING_SELLER_RESPONSE) {
+            LocalDateTime sellerDeadline = returnRequest.getSellerResponseDeadline();
+            if (sellerDeadline != null && !now.isAfter(sellerDeadline)) {
+                throw new BusinessException(ErrorCode.RETURN_AWAITING_SELLER_RESPONSE);
+            }
+            if (sellerDeadline != null && now.isAfter(sellerDeadline)) {
+                returnRequest.escalateToAdmin(now);
+                int escalated = orderRepository.appendReturnSellerResponseExpiredEvent(
+                        orderId,
+                        returnId,
+                        now.atOffset(ZoneOffset.UTC).toString(),
+                        sellerDeadline.atOffset(ZoneOffset.UTC).toString(),
+                        now
+                );
+                if (escalated != 1) {
+                    throw new IllegalStateException(
+                            "Cannot append RETURN_SELLER_RESPONSE_EXPIRED event"
+                    );
+                }
+            }
         }
 
         // 8. Chỉ được duyệt yêu cầu PENDING.
@@ -642,12 +931,7 @@ public class ReturnRequestService {
         // Không kiểm tra now <= deliveredAt + 48h.
         // Thời hạn đó đã được kiểm tra khi tạo D01.
 
-        // 10. Tạo thời điểm phê duyệt tại backend.
-        LocalDateTime now =
-                LocalDateTime.now(ZoneOffset.UTC)
-                        .truncatedTo(ChronoUnit.MILLIS);
-
-        // 11. Cập nhật ReturnRequest.
+        // 10. Cập nhật ReturnRequest bằng thời điểm phê duyệt tại backend.
         returnRequest.approve(
                 admin,
                 note,
@@ -777,7 +1061,7 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
         }
 
-        LocalDateTime approvedAt = returnRequest.getProcessedAt();
+        LocalDateTime approvedAt = returnRequest.getApprovalTime();
         LocalDateTime deadline = returnRequest.getReturnDeadline();
         if (approvedAt == null
                 || deadline == null
@@ -1046,6 +1330,33 @@ public class ReturnRequestService {
             );
         }
 
+        LocalDateTime now =
+                LocalDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(ChronoUnit.MILLIS);
+
+        // 6b. Xử lý khi yêu cầu đang chờ người bán phản hồi (chặn trong hạn 24h, lazy-escalate nếu đã quá hạn).
+        if (returnRequest.getStatus() == ReturnStatus.PENDING_SELLER_RESPONSE) {
+            LocalDateTime sellerDeadline = returnRequest.getSellerResponseDeadline();
+            if (sellerDeadline != null && !now.isAfter(sellerDeadline)) {
+                throw new BusinessException(ErrorCode.RETURN_AWAITING_SELLER_RESPONSE);
+            }
+            if (sellerDeadline != null && now.isAfter(sellerDeadline)) {
+                returnRequest.escalateToAdmin(now);
+                int escalated = orderRepository.appendReturnSellerResponseExpiredEvent(
+                        orderId,
+                        returnId,
+                        now.atOffset(ZoneOffset.UTC).toString(),
+                        sellerDeadline.atOffset(ZoneOffset.UTC).toString(),
+                        now
+                );
+                if (escalated != 1) {
+                    throw new IllegalStateException(
+                            "Cannot append RETURN_SELLER_RESPONSE_EXPIRED event"
+                    );
+                }
+            }
+        }
+
         // 7. Chỉ từ chối yêu cầu PENDING.
         if (returnRequest.getStatus()
                 != ReturnStatus.PENDING) {
@@ -1057,12 +1368,7 @@ public class ReturnRequestService {
         // D09 không kiểm tra lại hạn tạo return.
         // Yêu cầu PENDING đã được tạo hợp lệ tại D01.
 
-        // 8. Thời điểm từ chối do backend tạo.
-        LocalDateTime now =
-                LocalDateTime.now(ZoneOffset.UTC)
-                        .truncatedTo(ChronoUnit.MILLIS);
-
-        // 9. Cập nhật ReturnRequest.
+        // 8. Cập nhật ReturnRequest bằng thời điểm từ chối do backend tạo.
         returnRequest.reject(
                 admin,
                 reason,
