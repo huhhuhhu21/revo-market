@@ -245,8 +245,6 @@ public class AdminListingModerationService {
                 listing.getWarrantyType(),
                 listing.getWarrantyUntil(),
                 listing.getIncludedAccessories(),
-                listing.isHasOriginalBox(),
-                listing.isHasReceipt(),
                 listing.isHasDefects(),
                 listing.getKnownDefects(),
                 listing.isAllowNegotiation(),

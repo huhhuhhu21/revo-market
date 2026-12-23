@@ -117,7 +117,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
     }
 
     @Test
-    void b07CreatesWith10FieldsAndExposesInB03E10B04B02AndBrandSearch() {
+    void b07CreatesWith8FieldsAndExposesInB03E10B04B02AndBrandSearch() throws Exception {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         Long adminId = insertUser("ADMIN", "Admin " + tag, "adm_" + tag + "@test.local", uniquePhone("091"));
         Long sellerId = insertUser("USER", "Seller " + tag, "sel_" + tag + "@test.local", uniquePhone("092"));
@@ -141,8 +141,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                         warrantyUntil,
                         "  Cáp sạc và hộp sạc zin  ",
                         true,
-                        true,
-                        true,
                         "  Xước nhẹ nắp hộp  ",
                         false,
                         "Thành phố Hồ Chí Minh",
@@ -151,19 +149,32 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 )
         );
 
-        // B03 trả đủ 10 trường mới
+        // B03 trả đủ 8 trường mới và không còn hasOriginalBox / hasReceipt trong JSON
         assertEquals(ConditionGrade.LIKE_NEW, created.conditionGrade());
         assertEquals(uniqueBrand, created.brand());
         assertEquals(WarrantyType.MANUFACTURER, created.warrantyType());
         assertEquals(warrantyUntil, created.warrantyUntil());
         assertEquals("Cáp sạc và hộp sạc zin", created.includedAccessories());
-        assertTrue(created.hasOriginalBox());
-        assertTrue(created.hasReceipt());
         assertTrue(created.hasDefects());
         assertEquals("Xước nhẹ nắp hộp", created.knownDefects());
         assertFalse(created.allowNegotiation());
+        JsonNode createdJson = jsonMapper.readTree(jsonMapper.writeValueAsString(created));
+        assertFalse(createdJson.has("hasOriginalBox"));
+        assertFalse(createdJson.has("hasReceipt"));
 
-        // E10 (Admin chi tiết bài đăng) trả đủ 10 trường mới
+        // B07 tạo bài với includedAccessories = null thành công
+        String uploadTokenNoAcc = uploadListingPng(sellerId);
+        ListingDetailResponse createdNoAcc = listingService.create(
+                sellerId,
+                buildCreateReq(
+                        categoryId, uploadTokenNoAcc, ItemCondition.USED, ConditionGrade.GOOD,
+                        "Sony", WarrantyType.NONE, null, null, false, null, true
+                )
+        );
+        assertNotNull(createdNoAcc.id());
+        assertNull(createdNoAcc.includedAccessories());
+
+        // E10 (Admin chi tiết bài đăng) trả đủ 8 trường mới và không còn hasOriginalBox / hasReceipt trong JSON
         AdminListingDetailResponse adminDetail =
                 adminListingModerationService.getAdminListingDetail(adminId, String.valueOf(created.id()));
         assertEquals(ConditionGrade.LIKE_NEW, adminDetail.conditionGrade());
@@ -171,11 +182,12 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         assertEquals(WarrantyType.MANUFACTURER, adminDetail.warrantyType());
         assertEquals(warrantyUntil, adminDetail.warrantyUntil());
         assertEquals("Cáp sạc và hộp sạc zin", adminDetail.includedAccessories());
-        assertTrue(adminDetail.hasOriginalBox());
-        assertTrue(adminDetail.hasReceipt());
         assertTrue(adminDetail.hasDefects());
         assertEquals("Xước nhẹ nắp hộp", adminDetail.knownDefects());
         assertFalse(adminDetail.allowNegotiation());
+        JsonNode adminJson = jsonMapper.readTree(jsonMapper.writeValueAsString(adminDetail));
+        assertFalse(adminJson.has("hasOriginalBox"));
+        assertFalse(adminJson.has("hasReceipt"));
 
         // B04 (Quản lý bài đăng cá nhân) trả 3 trường gọn
         MyListingsResponse myListings = listingService.getMyListings(sellerId, "0", "10", "ALL");
@@ -282,12 +294,23 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 sellerId, listingIdStr, jsonMapper.readTree("{\"warrantyType\":\"NONE\",\"warrantyUntil\":\"" + futureDate + "\"}")
         ));
 
-        // B08 chặn ContactLeakFilter trên brand / includedAccessories / knownDefects
+        // B08 từ chối 2 trường đã gỡ bỏ hasOriginalBox / hasReceipt -> 400 VALIDATION_ERROR
+        assertValidationError(() -> listingService.update(
+                sellerId, listingIdStr, jsonMapper.readTree("{\"hasOriginalBox\":true}")
+        ));
+        assertValidationError(() -> listingService.update(
+                sellerId, listingIdStr, jsonMapper.readTree("{\"hasReceipt\":true}")
+        ));
+
+        // B08 chặn ContactLeakFilter trên brand / includedAccessories (SĐT, Zalo, link) / knownDefects
         assertContactLeak(() -> listingService.update(
                 sellerId, listingIdStr, jsonMapper.readTree("{\"brand\":\"Sony nhắn zalo\"}")
         ));
         assertContactLeak(() -> listingService.update(
                 sellerId, listingIdStr, jsonMapper.readTree("{\"includedAccessories\":\"Phụ kiện fb.com/abc\"}")
+        ));
+        assertContactLeak(() -> listingService.update(
+                sellerId, listingIdStr, jsonMapper.readTree("{\"includedAccessories\":\"Cáp zin nhắn zalo 0912345678\"}")
         ));
         assertContactLeak(() -> listingService.update(
                 sellerId, listingIdStr, jsonMapper.readTree("{\"knownDefects\":\"Qua 120 đường Nguyễn Trãi xem lỗi\"}")
@@ -308,6 +331,29 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         assertNull(patched.brand());
         // Trường không có trong patch giữ nguyên
         assertEquals("Dây sạc zin", patched.includedAccessories());
+
+        // B08 gửi includedAccessories: null xóa sạch về null
+        ListingDetailResponse clearedAccByNull = listingService.update(
+                sellerId,
+                listingIdStr,
+                jsonMapper.readTree("{\"includedAccessories\":null}")
+        );
+        assertNull(clearedAccByNull.includedAccessories());
+
+        // B08 cập nhật lại phụ kiện rồi gửi chuỗi rỗng/khoảng trắng -> cũng xóa sạch về null
+        ListingDetailResponse updatedAcc = listingService.update(
+                sellerId,
+                listingIdStr,
+                jsonMapper.readTree("{\"includedAccessories\":\"  Củ sạc nhanh 65W  \"}")
+        );
+        assertEquals("Củ sạc nhanh 65W", updatedAcc.includedAccessories());
+
+        ListingDetailResponse clearedAccByBlank = listingService.update(
+                sellerId,
+                listingIdStr,
+                jsonMapper.readTree("{\"includedAccessories\":\"   \"}")
+        );
+        assertNull(clearedAccByBlank.includedAccessories());
     }
 
     @Test
@@ -519,8 +565,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 warrantyType,
                 warrantyUntil,
                 includedAccessories,
-                false,
-                false,
                 hasDefects,
                 knownDefects,
                 allowNegotiation,

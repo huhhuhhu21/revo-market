@@ -31,8 +31,6 @@ public record ListingDetailResponse(
         WarrantyType warrantyType,
         LocalDate warrantyUntil,
         String includedAccessories,
-        boolean hasOriginalBox,
-        boolean hasReceipt,
         boolean hasDefects,
         String knownDefects,
         boolean allowNegotiation,

@@ -419,8 +419,6 @@ public class ListingService {
                 listing.getWarrantyType(),
                 listing.getWarrantyUntil(),
                 listing.getIncludedAccessories(),
-                listing.isHasOriginalBox(),
-                listing.isHasReceipt(),
                 listing.isHasDefects(),
                 listing.getKnownDefects(),
                 listing.isAllowNegotiation(),
@@ -643,7 +641,7 @@ public class ListingService {
             );
         }
 
-        // 4. Chuẩn hóa các chuỗi, kiểm tra 10 trường mô tả chi tiết, lọc rò rỉ liên hệ/địa chỉ
+        // 4. Chuẩn hóa các chuỗi, kiểm tra 8 trường mô tả chi tiết, lọc rò rỉ liên hệ/địa chỉ
         //    TRƯỚC khi xác thực ảnh R2, và xác thực địa giới TP.HCM đang phục vụ.
         String title = request.title().trim();
         String description = request.description().trim();
@@ -673,9 +671,6 @@ public class ListingService {
         if (includedAccessories != null && includedAccessories.length() > 500) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
-
-        boolean hasOriginalBox = Boolean.TRUE.equals(request.hasOriginalBox());
-        boolean hasReceipt = Boolean.TRUE.equals(request.hasReceipt());
 
         if (request.hasDefects() == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
@@ -772,8 +767,6 @@ public class ListingService {
                 warrantyType,
                 warrantyUntil,
                 includedAccessories,
-                hasOriginalBox,
-                hasReceipt,
                 hasDefects,
                 knownDefects,
                 allowNegotiation,
@@ -976,7 +969,7 @@ public class ListingService {
 
         ItemCondition condition = patchCondition(patch);
 
-        // 6b. Hợp nhất và kiểm tra 10 trường mô tả chi tiết với dữ liệu hiện tại của bài đăng.
+        // 6b. Hợp nhất và kiểm tra 8 trường mô tả chi tiết với dữ liệu hiện tại của bài đăng.
         ItemCondition effectiveCondition = condition != null ? condition : listing.getItemCondition();
         ConditionGrade effectiveGrade = patch.has("conditionGrade")
                 ? patchConditionGrade(patch)
@@ -1016,13 +1009,6 @@ public class ListingService {
         String effectiveIncludedAccessories = accessoriesPatched
                 ? patchNullableText(patch.get("includedAccessories"), 500)
                 : listing.getIncludedAccessories();
-
-        boolean effectiveHasOriginalBox = patch.has("hasOriginalBox")
-                ? patchBoolean(patch, "hasOriginalBox")
-                : listing.isHasOriginalBox();
-        boolean effectiveHasReceipt = patch.has("hasReceipt")
-                ? patchBoolean(patch, "hasReceipt")
-                : listing.isHasReceipt();
 
         boolean effectiveHasDefects = patch.has("hasDefects")
                 ? patchBoolean(patch, "hasDefects")
@@ -1108,8 +1094,6 @@ public class ListingService {
                 effectiveWarrantyType,
                 effectiveWarrantyUntil,
                 effectiveIncludedAccessories,
-                effectiveHasOriginalBox,
-                effectiveHasReceipt,
                 effectiveHasDefects,
                 effectiveKnownDefects,
                 effectiveAllowNegotiation
@@ -1209,8 +1193,6 @@ public class ListingService {
                 "warrantyType",
                 "warrantyUntil",
                 "includedAccessories",
-                "hasOriginalBox",
-                "hasReceipt",
                 "hasDefects",
                 "knownDefects",
                 "allowNegotiation",

@@ -46,10 +46,6 @@ public record CreateListingRequest(
         @Size(max = 500)
         String includedAccessories,
 
-        Boolean hasOriginalBox,
-
-        Boolean hasReceipt,
-
         @NotNull
         Boolean hasDefects,
 

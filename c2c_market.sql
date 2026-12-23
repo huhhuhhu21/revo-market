@@ -350,8 +350,6 @@ CREATE TABLE `product_listings` (
   `warranty_type` varchar(24) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'NONE',
   `warranty_until` date DEFAULT NULL,
   `included_accessories` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
-  `has_original_box` tinyint(1) NOT NULL DEFAULT '0',
-  `has_receipt` tinyint(1) NOT NULL DEFAULT '0',
   `has_defects` tinyint(1) NOT NULL DEFAULT '0',
   `known_defects` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `allow_negotiation` tinyint(1) NOT NULL DEFAULT '1',

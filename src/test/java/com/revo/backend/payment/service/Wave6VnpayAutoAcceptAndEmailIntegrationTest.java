@@ -595,8 +595,8 @@ class Wave6VnpayAutoAcceptAndEmailIntegrationTest {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO product_listings (seller_id, category_id, title, description, listed_price, item_condition, " +
-                            "condition_grade, warranty_type, has_original_box, has_receipt, has_defects, allow_negotiation, province, ward, status) " +
-                            "VALUES (?, ?, ?, 'Mô tả test sạch', ?, 'USED', 'GOOD', 'NONE', 0, 0, 0, ?, 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'AVAILABLE')",
+                            "condition_grade, warranty_type, has_defects, allow_negotiation, province, ward, status) " +
+                            "VALUES (?, ?, ?, 'Mô tả test sạch', ?, 'USED', 'GOOD', 'NONE', 0, ?, 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'AVAILABLE')",
                     Statement.RETURN_GENERATED_KEYS
             );
             ps.setLong(1, sellerId);

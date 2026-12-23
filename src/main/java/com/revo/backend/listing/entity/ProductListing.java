@@ -53,12 +53,6 @@ public class ProductListing {
     @Column(name = "included_accessories", length = 500)
     private String includedAccessories;
 
-    @Column(name = "has_original_box", nullable = false)
-    private boolean hasOriginalBox = false;
-
-    @Column(name = "has_receipt", nullable = false)
-    private boolean hasReceipt = false;
-
     @Column(name = "has_defects", nullable = false)
     private boolean hasDefects = false;
 
@@ -117,8 +111,6 @@ public class ProductListing {
     public WarrantyType getWarrantyType() { return warrantyType; }
     public LocalDate getWarrantyUntil() { return warrantyUntil; }
     public String getIncludedAccessories() { return includedAccessories; }
-    public boolean isHasOriginalBox() { return hasOriginalBox; }
-    public boolean isHasReceipt() { return hasReceipt; }
     public boolean isHasDefects() { return hasDefects; }
     public String getKnownDefects() { return knownDefects; }
     public boolean isAllowNegotiation() { return allowNegotiation; }
@@ -158,8 +150,6 @@ public class ProductListing {
             WarrantyType warrantyType,
             LocalDate warrantyUntil,
             String includedAccessories,
-            boolean hasOriginalBox,
-            boolean hasReceipt,
             boolean hasDefects,
             String knownDefects,
             boolean allowNegotiation,
@@ -179,8 +169,6 @@ public class ProductListing {
         listing.warrantyType = warrantyType == null ? WarrantyType.NONE : warrantyType;
         listing.warrantyUntil = warrantyUntil;
         listing.includedAccessories = includedAccessories;
-        listing.hasOriginalBox = hasOriginalBox;
-        listing.hasReceipt = hasReceipt;
         listing.hasDefects = hasDefects;
         listing.knownDefects = knownDefects;
         listing.allowNegotiation = allowNegotiation;
@@ -196,7 +184,7 @@ public class ProductListing {
     }
 
     /**
-     * Ghi nhận toàn bộ 10 trường chi tiết đã được hợp nhất và xác thực từ JSON PATCH (B08),
+     * Ghi nhận toàn bộ 8 trường chi tiết đã được hợp nhất và xác thực từ JSON PATCH (B08),
      * cho phép phân biệt rõ trường bị bỏ qua với trường gửi null để xóa giá trị.
      */
     public void applyDetailFields(
@@ -205,8 +193,6 @@ public class ProductListing {
             WarrantyType warrantyType,
             LocalDate warrantyUntil,
             String includedAccessories,
-            boolean hasOriginalBox,
-            boolean hasReceipt,
             boolean hasDefects,
             String knownDefects,
             boolean allowNegotiation
@@ -216,8 +202,6 @@ public class ProductListing {
         this.warrantyType = warrantyType == null ? WarrantyType.NONE : warrantyType;
         this.warrantyUntil = warrantyUntil;
         this.includedAccessories = includedAccessories;
-        this.hasOriginalBox = hasOriginalBox;
-        this.hasReceipt = hasReceipt;
         this.hasDefects = hasDefects;
         this.knownDefects = knownDefects;
         this.allowNegotiation = allowNegotiation;
