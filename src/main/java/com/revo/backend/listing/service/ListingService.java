@@ -7,6 +7,7 @@ import com.revo.backend.category.entity.Category;
 import com.revo.backend.category.repository.CategoryRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.validation.ContactLeakFilter;
 import com.revo.backend.listing.dto.*;
 import com.revo.backend.listing.entity.*;
 import com.revo.backend.listing.repository.*;
@@ -55,6 +56,7 @@ public class ListingService {
     private final PurchaseRequestRepository purchaseRequestRepository;
     private final NotificationRepository notificationRepository;
     private final LocationService locationService;
+    private final ContactLeakFilter contactLeakFilter;
 
     public ListingService(
             ListingRepository listingRepository,
@@ -65,7 +67,8 @@ public class ListingService {
             EntityManager entityManager,
             PurchaseRequestRepository purchaseRequestRepository,
             NotificationRepository notificationRepository,
-            LocationService locationService
+            LocationService locationService,
+            ContactLeakFilter contactLeakFilter
     ) {
         this.listingRepository = listingRepository;
         this.imageRepository = imageRepository;
@@ -76,6 +79,7 @@ public class ListingService {
         this.purchaseRequestRepository = purchaseRequestRepository;
         this.notificationRepository = notificationRepository;
         this.locationService = locationService;
+        this.contactLeakFilter = contactLeakFilter;
     }
 
     @Transactional(readOnly = true)
@@ -605,9 +609,12 @@ public class ListingService {
             );
         }
 
-        // 4. Chuẩn hóa các chuỗi và xác thực địa giới TP.HCM đang phục vụ.
+        // 4. Chuẩn hóa các chuỗi, lọc rò rỉ liên hệ/địa chỉ trước khi kiểm tra ảnh R2
+        // và xác thực địa giới TP.HCM đang phục vụ.
         String title = request.title().trim();
         String description = request.description().trim();
+        contactLeakFilter.validate(title);
+        contactLeakFilter.validate(description);
         ServiceWard canonicalWard = locationService.requireActiveWard(
                 request.province(),
                 request.ward()
@@ -822,9 +829,15 @@ public class ListingService {
             );
         }
 
-        // 6. Kiểm tra dữ liệu thay đổi.
+        // 6. Kiểm tra dữ liệu thay đổi và lọc rò rỉ liên hệ/địa chỉ trước khi xử lý ảnh R2.
         String title = patchText(patch, "title", 100);
         String description = patchText(patch, "description", 2000);
+        if (title != null) {
+            contactLeakFilter.validate(title);
+        }
+        if (description != null) {
+            contactLeakFilter.validate(description);
+        }
         String patchedProvince = patchText(patch, "province", 100);
         String patchedWard = patchText(patch, "ward", 100);
 

@@ -4,6 +4,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.validation.ContactLeakFilter;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
@@ -125,7 +126,8 @@ class Wave1OrderAndReturnTest {
                 timeoutConfig,
                 locationService,
                 shippingFeeService,
-                platformFeeService
+                platformFeeService,
+                new ContactLeakFilter()
         );
     }
 

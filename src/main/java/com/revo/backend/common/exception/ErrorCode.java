@@ -800,6 +800,10 @@ public enum ErrorCode {
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Khu vực chưa nằm trong phạm vi phục vụ (102 phường/xã TP.HCM)."
     ),
+    CONTACT_INFO_NOT_ALLOWED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Không được chia sẻ thông tin liên hệ hoặc địa chỉ chi tiết ngoài hệ thống."
+    ),
 
     METHOD_NOT_ALLOWED(
             HttpStatus.METHOD_NOT_ALLOWED,

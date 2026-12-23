@@ -16,6 +16,7 @@ import com.revo.backend.chat.repository.MessageRepository;
 import com.revo.backend.chat.ws.ChatWebSocketHandler;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.validation.ContactLeakFilter;
 import com.revo.backend.listing.entity.ListingImage;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
@@ -71,6 +72,7 @@ public class ChatService {
     private final ListingImageRepository listingImageRepository;
     private final MediaService mediaService;
     private final ChatWebSocketHandler webSocketHandler;
+    private final ContactLeakFilter contactLeakFilter;
 
     public ChatService(
             ConversationRepository conversationRepository,
@@ -79,7 +81,8 @@ public class ChatService {
             ListingRepository listingRepository,
             ListingImageRepository listingImageRepository,
             MediaService mediaService,
-            ChatWebSocketHandler webSocketHandler
+            ChatWebSocketHandler webSocketHandler,
+            ContactLeakFilter contactLeakFilter
     ) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -88,6 +91,7 @@ public class ChatService {
         this.listingImageRepository = listingImageRepository;
         this.mediaService = mediaService;
         this.webSocketHandler = webSocketHandler;
+        this.contactLeakFilter = contactLeakFilter;
     }
 
     public record SendResult(
@@ -322,6 +326,10 @@ public class ChatService {
         if (textContent == null && imageTokens.isEmpty() && listingId == null) {
             throw new BusinessException(ErrorCode.MESSAGE_EMPTY);
         }
+
+        // Chặn rò rỉ thông tin liên hệ/địa chỉ fail-fast trước khi kiểm tra idempotency,
+        // khóa tài khoản hay tiêu thụ vé upload ảnh staging.
+        contactLeakFilter.validate(textContent);
 
         // 2. KIỂM TRA IDEMPOTENCY TRƯỚC (kể cả khi user mới bị hạn chế hoặc token ảnh đã promote)
         Message existing = messageRepository

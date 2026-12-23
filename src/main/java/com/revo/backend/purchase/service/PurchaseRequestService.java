@@ -5,6 +5,7 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.common.util.ContactMaskingUtils;
+import com.revo.backend.common.validation.ContactLeakFilter;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
@@ -65,6 +66,7 @@ public class PurchaseRequestService {
     private final LocationService locationService;
     private final ShippingFeeService shippingFeeService;
     private final PlatformFeeService platformFeeService;
+    private final ContactLeakFilter contactLeakFilter;
 
     public PurchaseRequestService(
             UserRepository userRepository,
@@ -75,7 +77,8 @@ public class PurchaseRequestService {
             OrderTimeoutConfig orderTimeoutConfig,
             LocationService locationService,
             ShippingFeeService shippingFeeService,
-            PlatformFeeService platformFeeService
+            PlatformFeeService platformFeeService,
+            ContactLeakFilter contactLeakFilter
     ) {
         this.userRepository = userRepository;
         this.listingRepository = listingRepository;
@@ -86,7 +89,7 @@ public class PurchaseRequestService {
         this.locationService = locationService;
         this.shippingFeeService = shippingFeeService;
         this.platformFeeService = platformFeeService;
-
+        this.contactLeakFilter = contactLeakFilter;
     }
 
     public record AcceptResult(
@@ -135,6 +138,10 @@ public class PurchaseRequestService {
         String ward = requiredText(input.deliveryWard());
         String note = input.note() == null ? null : input.note().trim();
         if (note != null && note.isEmpty()) note = null;
+        // Chỉ lọc nội dung ghi chú tự do (không lọc trường địa chỉ/SĐT giao nhận chính thức).
+        if (note != null) {
+            contactLeakFilter.validate(note);
+        }
 
         // Theo định dạng SĐT Việt Nam thường dùng trong Revo. Không bắt buộc là SĐT tài khoản.
         if (!recipientPhone.matches("(?:0\\d{9}|\\+84\\d{9})")) {
