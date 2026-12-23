@@ -103,7 +103,8 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers(
                                 HttpMethod.GET,
-                                "/api/v1/users/me/listings"
+                                "/api/v1/users/me/listings",
+                                "/api/v1/users/me/statistics"
                         ).authenticated()
                         .requestMatchers(
                                 HttpMethod.GET,
