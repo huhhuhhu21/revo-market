@@ -291,7 +291,27 @@
 - **B08 `PATCH /listings/{listingId}` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Whitelist bổ sung 8 trường mới và **`videoUploadToken`** (bỏ qua giữ nguyên video cũ; gửi `null` hoặc `""` để gỡ video; gửi token hợp lệ để thay video mới và dọn video cũ best-effort sau `afterCommit()`); kiểm tra chặt `listingId` theo `[0-9]+`; hỗ trợ gửi `null` hoặc `""` để xóa sạch về `null` (`brand`, `warrantyUntil`, `includedAccessories`, `knownDefects`); tự xóa `knownDefects` khi `hasDefects → false` và `warrantyUntil` khi `warrantyType → NONE`; chạy `ContactLeakFilter` trước khi promote ảnh/video R2.
 - **B09–B11 (`/delete`, `/hide`, `/restore`):** Giữ nguyên V1.1 (`B09` kiểm tra chặt `listingId` theo `[0-9]+`; `B11` yêu cầu `hasVerifiedPhone()`).
 - **B12 `POST /listings/{listingId}/mark-sold` (`200 OK`):** Đóng tin khi sản phẩm không còn sẵn có (tặng/nhượng/bán kênh cá nhân khác trước khi phát sinh đơn trên Revo); khóa nếu có đơn đang xử lý (`409 ACTIVE_ORDER_EXISTS`), kết thúc yêu cầu `PENDING` còn hạn về `ENDED`, không cộng `completedSalesCount` trên `A14`.
-- **B13 `POST /ai/listing-suggestions` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Không gửi video lên DeepSeek; nếu AI trả về `listedPrice` không phải số nguyên dương/vượt `100_000_000_000` hoặc `itemCondition` không phải `NEW`/`USED`, hệ thống hạ trường lỗi về `null` và ghi nhận cảnh báo trong `warnings` thay vì trả `503 AI_UNAVAILABLE`.
+- **B13 `POST /ai/listing-suggestions` (`200 OK`, yêu cầu `hasVerifiedPhone()`):**
+  - Không thay đổi `ListingSuggestionRequest` (`descriptionInput`, `imageUploadTokens`, `listingId`); không gửi video lên DeepSeek; timeout gọi DeepSeek `15s` (khớp NFR-002), truyền kèm ngày hiện tại GMT+7 để suy luận hạn bảo hành tương đối.
+  - Response `ListingSuggestionResponse` đồng bộ đầy đủ 12 trường bài đăng (tất cả 8 trường mới đều nullable, giữ nguyên tương thích ngược) + `warnings`:
+    ```json
+    {
+      "suggestedTitle": "Tai nghe Sony WH-1000XM5 đen",
+      "suggestedCategory": { "id": 1, "name": "Điện tử" },
+      "listedPrice": 4500000,
+      "itemCondition": "USED",
+      "conditionGrade": "LIKE_NEW",
+      "brand": "Sony",
+      "warrantyType": "MANUFACTURER",
+      "warrantyUntil": "2027-06-23",
+      "includedAccessories": "Hộp đựng và cáp sạc",
+      "hasDefects": true,
+      "knownDefects": "Xước nhẹ nắp hộp",
+      "allowNegotiation": true,
+      "warnings": []
+    }
+    ```
+  - **Hạ lỗi mềm & hậu kiểm tương thích `B07`:** Chỉ ném `503 AI_UNAVAILABLE` khi HTTP lỗi, `status != "completed"`, JSON sai cấu trúc hoặc thiếu/rỗng `title`. Mọi trường phụ sai kiểu/giá trị, xung đột chéo (`itemCondition ↔ conditionGrade`, `warrantyType ↔ warrantyUntil`, `warrantyUntil < UTC today`, `hasDefects = true` thiếu `knownDefects`) hoặc dính `ContactLeakFilter` (`brand`, `includedAccessories`, `knownDefects`) đều được hạ về `null` và ghi chú trong `warnings` (riêng `suggestedTitle` dính `ContactLeakFilter` vẫn giữ nguyên và gắn cảnh báo).
 
 ---
 

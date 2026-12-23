@@ -151,11 +151,11 @@ class PartAFixesUnitTest {
         assertEquals("Tai nghe Sony XM5", parsed.title());
         assertEquals(1L, parsed.categoryId());
         assertNull(parsed.listedPrice());
-        assertNull(parsed.itemCondition());
+        assertEquals("LIKE_NEW", parsed.itemCondition());
         assertTrue(parsed.invalidListedPrice());
-        assertTrue(parsed.invalidItemCondition());
+        assertFalse(parsed.invalidItemCondition());
 
-        // Kiểm tra AiSuggestionService trả về kết quả hợp lệ kèm 2 cảnh báo
+        // Kiểm tra AiSuggestionService trả về kết quả hợp lệ kèm 2 cảnh báo (giá > 100 tỷ + itemCondition sai enum)
         UserRepository userRepo = mock(UserRepository.class);
         CategoryRepository categoryRepo = mock(CategoryRepository.class);
         ListingRepository listingRepo = mock(ListingRepository.class);
@@ -174,7 +174,7 @@ class PartAFixesUnitTest {
         when(mockedClient.suggest(anyString(), any(), anyString())).thenReturn(parsed);
 
         AiSuggestionService aiService = new AiSuggestionService(
-                userRepo, categoryRepo, listingRepo, imageRepo, mediaService, mockedClient
+                userRepo, categoryRepo, listingRepo, imageRepo, mediaService, mockedClient, new ContactLeakFilter()
         );
         ListingSuggestionResponse res = aiService.suggest(
                 5L,

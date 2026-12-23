@@ -223,7 +223,8 @@ Xây dựng ứng dụng Android hỗ trợ người dùng đăng bán và mua h
 ## 3.8. Báo cáo, Khiếu nại, Hạn chế, Kiểm duyệt, Chat, Thông báo & AI
 - Giữ nguyên cơ chế V1.3, bổ sung các cập nhật của V1.4:
   - `F03` tích hợp `ContactLeakFilter` fail-fast trước khi kiểm tra `clientMessageId` và promote ảnh R2.
-  - `E10` trả đủ 8 trường chi tiết bài đăng.
+  - `E10` trả đủ 8 trường chi tiết bài đăng và `videoUrl`.
+  - **`B13 POST /api/v1/ai/listing-suggestions`:** Mở rộng gợi ý đồng bộ đủ 12 trường bài đăng (`suggestedTitle`, `suggestedCategory`, `listedPrice`, `itemCondition`, `conditionGrade`, `brand`, `warrantyType`, `warrantyUntil`, `includedAccessories`, `hasDefects`, `knownDefects`, `allowNegotiation`) + `warnings`; timeout gọi DeepSeek `15s`, truyền ngày hiện tại GMT+7 vào prompt; hậu kiểm bằng `ContactLeakFilter` và toàn bộ quy tắc tương thích chéo của `B07` theo cơ chế hạ lỗi mềm (`null` + `warnings`, không làm hỏng toàn bộ kết quả bằng `503` trừ khi lỗi HTTP/JSON/thiếu `title`).
   - **`E13 GET /api/v1/admin/users`:** Liệt kê và tìm kiếm toàn bộ tài khoản phục vụ ADMIN kiểm duyệt (tìm từ khóa `q` trên `fullName`/`email`/`phone`/ID chính xác, lọc theo `status`, `role`, `emailVerified`, `phoneVerified`, `hasPendingReports`, phân trang tối đa 100 bản ghi/trang); nạp theo lô hạn chế đang hiệu lực (`activeRestriction`), thống kê báo cáo/hạn chế/tin đăng (`moderation`) chống N+1, và trả 2 cờ thao tác `canRestrict`/`canReleaseRestriction` khớp 1:1 quy tắc `E07`/`E08` (tuyệt đối không lộ `passwordHash`).
   - Thông báo trong ứng dụng mở rộng lên **28 loại `NotificationType`** (bổ sung `RETURN_SELLER_AGREED`, `RETURN_SELLER_DISPUTED`, `RETURN_SELLER_RESPONSE_EXPIRED`, `INSTANT_BUY_ORDER_CREATED`).
 
