@@ -261,18 +261,16 @@ public class PurchaseRequestService {
         if (user.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
         }
-        if (user.getPhone() == null || user.getPhone().isBlank()) {
+        if (!user.hasVerifiedPhone()) {
             throw new BusinessException(ErrorCode.CONTACT_PHONE_REQUIRED);
         }
-        // Quyết định nghiệp vụ mới: không yêu cầu user.isPhoneVerified().
     }
 
     private static boolean isEligible(User user) {
         return user.getRole() == User.Role.USER
                 && user.getStatus() == User.Status.ACTIVE
                 && user.isEmailVerified()
-                && user.getPhone() != null
-                && !user.getPhone().isBlank();
+                && user.hasVerifiedPhone();
     }
 
     private static boolean isPendingUniqueConflict(DataIntegrityViolationException ex) {

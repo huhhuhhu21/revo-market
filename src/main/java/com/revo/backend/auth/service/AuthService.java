@@ -10,6 +10,7 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.chat.ws.ChatWebSocketHandler;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.util.ContactMaskingUtils;
 import com.revo.backend.location.entity.ServiceWard;
 import com.revo.backend.location.service.LocationService;
 import com.revo.backend.order.repository.OrderRepository;
@@ -56,6 +57,7 @@ public class AuthService {
     private final OtpCodeRepository otpCodeRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailOtpSender emailOtpSender;
+    private final SmsOtpSender smsOtpSender;
     private final EntityManager entityManager;
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -82,6 +84,7 @@ public class AuthService {
             OtpCodeRepository otpCodeRepository,
             PasswordEncoder passwordEncoder,
             EmailOtpSender emailOtpSender,
+            SmsOtpSender smsOtpSender,
             TokenService tokenService,
             RefreshTokenRepository refreshTokenRepository,
             EntityManager entityManager,
@@ -93,6 +96,7 @@ public class AuthService {
         this.otpCodeRepository = otpCodeRepository;
         this.passwordEncoder = passwordEncoder;
         this.emailOtpSender = emailOtpSender;
+        this.smsOtpSender = smsOtpSender;
         this.tokenService = tokenService;
 
         this.dummyPasswordHash = passwordEncoder.encode(
@@ -390,8 +394,9 @@ public class AuthService {
 
         // 1. Chuẩn hóa thông tin đăng nhập.
         String login = request.login().strip();
+        boolean isEmailLogin = login.contains("@");
 
-        if (login.contains("@")) {
+        if (isEmailLogin) {
             login = login.toLowerCase(Locale.ROOT);
         }
 
@@ -399,10 +404,18 @@ public class AuthService {
 
         // 2. Tìm và khóa bản ghi User.
         User user = (
-                login.contains("@")
+                isEmailLogin
                         ? userRepository.findByEmailForUpdate(login)
                         : userRepository.findByPhoneForUpdate(login)
         ).orElse(null);
+
+        // Chặn đăng nhập bằng SĐT chưa xác minh mà không tiết lộ sự tồn tại tài khoản.
+        if (!isEmailLogin && user != null && !user.isPhoneVerified()) {
+            passwordEncoder.matches(request.password(), dummyPasswordHash);
+            throw new BusinessException(
+                    ErrorCode.INVALID_CREDENTIALS
+            );
+        }
 
         // 3. Kiểm tra tài khoản có đang bị khóa không.
         if (user != null && user.isLoginLocked(now)) {
@@ -893,6 +906,7 @@ public class AuthService {
                 user.getEmail(),
                 user.getPhone(),
                 user.isEmailVerified(),
+                user.isPhoneVerified(),
                 user.getAvatarUrl(),
                 user.getAddressLine(),
                 user.getProvince(),
@@ -900,6 +914,203 @@ public class AuthService {
                 user.getCreatedAt().atOffset(ZoneOffset.UTC),
                 user.getUpdatedAt().atOffset(ZoneOffset.UTC)
         );
+    }
+
+    // A12: Gửi OTP xác minh SĐT (không ghi users.phone cho tới khi xác minh thành công ở A13).
+    @Transactional
+    public SendPhoneOtpResponse sendPhoneOtp(
+            Long userId,
+            SendPhoneOtpRequest request
+    ) {
+        User user = userRepository
+                .findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.UNAUTHORIZED
+                ));
+
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        // Cho phép cả tài khoản ACTIVE và RESTRICTED xác minh SĐT hồ sơ; chỉ chặn tài khoản chưa xác minh email.
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+
+        if (request == null || request.phone() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String phone = request.phone().strip();
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        if (phone.equals(user.getPhone()) && user.isPhoneVerified()) {
+            throw new BusinessException(
+                    ErrorCode.PHONE_ALREADY_VERIFIED
+            );
+        }
+
+        if (userRepository.existsByPhoneAndIdNot(phone, userId)) {
+            throw new BusinessException(
+                    ErrorCode.CONTACT_ALREADY_USED
+            );
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        OtpCode previousOtp = otpCodeRepository
+                .findFirstByUser_IdAndPurposeOrderByIdDesc(
+                        userId,
+                        "PHONE_VERIFY"
+                )
+                .orElse(null);
+
+        if (previousOtp != null
+                && previousOtp.getLastSentAt() != null
+                && now.isBefore(previousOtp.getLastSentAt().plusSeconds(60))) {
+            throw new BusinessException(
+                    ErrorCode.OTP_RESEND_TOO_SOON
+            );
+        }
+
+        if (previousOtp != null && previousOtp.getConsumedAt() == null) {
+            previousOtp.markConsumed(now);
+        }
+
+        String otp = String.format(
+                Locale.ROOT,
+                "%06d",
+                secureRandom.nextInt(1_000_000)
+        );
+        String otpHash = passwordEncoder.encode(otp);
+
+        OtpCode newOtp = new OtpCode(
+                user,
+                phone,
+                "PHONE_VERIFY",
+                otpHash,
+                now.plusMinutes(5)
+        );
+        otpCodeRepository.saveAndFlush(newOtp);
+        entityManager.refresh(newOtp);
+
+        // Chỉ trả thành công khi Mailpit/SMTP tiếp nhận thông điệp giả lập SMS.
+        smsOtpSender.sendPhoneVerification(phone, otp);
+
+        return new SendPhoneOtpResponse(
+                new RegisterResponse.Verification(
+                        "SMS",
+                        ContactMaskingUtils.maskPhone(phone),
+                        300,
+                        60
+                )
+        );
+    }
+
+    // A13: Xác minh OTP và gắn SĐT đã xác minh cho tài khoản.
+    @Transactional(noRollbackFor = OtpAttemptException.class)
+    public PrivateUserResponse verifyPhoneOtp(
+            Long userId,
+            VerifyPhoneOtpRequest request
+    ) {
+        User user = userRepository
+                .findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.UNAUTHORIZED
+                ));
+
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+
+        if (request == null || request.phone() == null || request.otp() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String phone = request.phone().strip();
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        OtpCode otpCode = otpCodeRepository
+                .findFirstByUser_IdAndPurposeOrderByIdDesc(
+                        userId,
+                        "PHONE_VERIFY"
+                )
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.OTP_INVALID
+                ));
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        if (otpCode.getConsumedAt() != null) {
+            throw new BusinessException(
+                    ErrorCode.OTP_ALREADY_USED
+            );
+        }
+
+        if (!now.isBefore(otpCode.getExpiresAt())) {
+            throw new BusinessException(
+                    ErrorCode.OTP_EXPIRED
+            );
+        }
+
+        if (otpCode.getFailedAttempts() >= 5) {
+            throw new BusinessException(
+                    ErrorCode.OTP_ATTEMPTS_EXCEEDED
+            );
+        }
+
+        if (!phone.equals(otpCode.getTargetOtp())) {
+            throw new BusinessException(
+                    ErrorCode.OTP_INVALID
+            );
+        }
+
+        if (!passwordEncoder.matches(request.otp(), otpCode.getCodeHash())) {
+            otpCode.incrementFailedAttempts();
+            otpCodeRepository.saveAndFlush(otpCode);
+            ErrorCode errorCode = otpCode.getFailedAttempts() >= 5
+                    ? ErrorCode.OTP_ATTEMPTS_EXCEEDED
+                    : ErrorCode.OTP_INVALID;
+            throw new OtpAttemptException(errorCode);
+        }
+
+        // Kiểm tra lại xung đột SĐT ngay trước khi ghi để chống chiếm dụng SĐT đồng thời.
+        if (userRepository.existsByPhoneAndIdNot(phone, userId)) {
+            throw new BusinessException(
+                    ErrorCode.CONTACT_ALREADY_USED
+            );
+        }
+
+        otpCode.markConsumed(now);
+        user.verifyPhone(phone);
+
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            if (isPhoneUniqueConflict(ex)) {
+                throw new BusinessException(
+                        ErrorCode.CONTACT_ALREADY_USED
+                );
+            }
+            throw ex;
+        }
+
+        entityManager.refresh(user);
+        return getMyProfile(userId);
     }
 
 
@@ -917,9 +1128,9 @@ public class AuthService {
         }
 
 
+        // Khóa sửa trực tiếp trường phone tại A11: SĐT chỉ được cập nhật qua luồng OTP A12–A13.
         String[] allowedFields = {
                 "fullName",
-                "phone",
                 "avatarUrl",
                 "addressLine",
                 "province",
@@ -968,42 +1179,6 @@ public class AuthService {
 
             user.updateFullName(fullName);
         }
-
-
-        if (patch.has("phone")) {
-            String phone = parseProfileText(
-                    patch.get("phone"), 20
-            );
-
-            if (phone != null) {
-                // Kiểm tra định dạng cơ bản.
-                if (!phone.matches("^(0\\d{9}|\\+84\\d{9})$")) {
-                    throw new BusinessException(
-                            ErrorCode.VALIDATION_ERROR
-                    );
-                }
-
-                if (userRepository.existsByPhoneAndIdNot(
-                        phone, userId
-                )) {
-                    throw new BusinessException(
-                            ErrorCode.CONTACT_ALREADY_USED
-                    );
-                }
-            } else if (user.getEmail() == null) {
-                // Database yêu cầu có ít nhất một liên hệ.
-                throw new BusinessException(
-                        ErrorCode.VALIDATION_ERROR
-                );
-            }
-
-            if (!java.util.Objects.equals(
-                    user.getPhone(), phone
-            )) {
-                user.updatePhone(phone);
-            }
-        }
-
 
         if (patch.has("addressLine")) {
             user.updateAddressLine(

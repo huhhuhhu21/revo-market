@@ -82,8 +82,7 @@ public class AiSuggestionService {
             );
         }
 
-        if (user.getPhone() == null
-                || user.getPhone().isBlank()) {
+        if (!user.hasVerifiedPhone()) {
             throw new BusinessException(
                     ErrorCode.CONTACT_PHONE_REQUIRED
             );

@@ -399,6 +399,7 @@ class Wave1OrderAndReturnTest {
         ReflectionTestUtils.setField(user, "emailVerified", emailVerified);
         ReflectionTestUtils.setField(user, "fullName", "User " + id);
         ReflectionTestUtils.setField(user, "phone", "090000000" + (id % 10));
+        ReflectionTestUtils.setField(user, "phoneVerified", true);
         return user;
     }
 

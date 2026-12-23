@@ -477,9 +477,7 @@ public class ListingService {
                         || "RETURNED".equals(listing.getHiddenReasonType())
         );
 
-        boolean hasContactPhone =
-                listing.getSeller().getPhone() != null
-                        && !listing.getSeller().getPhone().isBlank();
+        boolean hasContactPhone = listing.getSeller().hasVerifiedPhone();
 
         boolean categoryActive =
                 listing.getCategory().getStatus()
@@ -527,7 +525,7 @@ public class ListingService {
         } else if ((available || restorableReason) && !listing.getSeller().isEmailVerified()) {
             lockReason = "Tài khoản chưa xác minh email.";
         } else if ((available || restorableReason) && !hasContactPhone) {
-            lockReason = "Vui lòng bổ sung số điện thoại liên hệ.";
+            lockReason = "Vui lòng xác minh số điện thoại liên hệ.";
         } else if (restorableReason && !categoryActive) {
             lockReason = "Danh mục đã ngừng hoạt động.";
         }
@@ -572,9 +570,8 @@ public class ListingService {
             );
         }
 
-        // Không cần phoneVerified theo quyết định mới.
-        if (seller.getPhone() == null
-                || seller.getPhone().isBlank()) {
+        // Yêu cầu SĐT đã xác minh OTP (A12–A13) trước khi đăng bài.
+        if (!seller.hasVerifiedPhone()) {
             throw new BusinessException(
                     ErrorCode.CONTACT_PHONE_REQUIRED
             );
@@ -768,8 +765,7 @@ public class ListingService {
             );
         }
 
-        if (seller.getPhone() == null
-                || seller.getPhone().isBlank()) {
+        if (!seller.hasVerifiedPhone()) {
             throw new BusinessException(
                     ErrorCode.CONTACT_PHONE_REQUIRED
             );
@@ -1774,9 +1770,8 @@ public class ListingService {
             );
         }
 
-        // Không yêu cầu phoneVerified.
-        if (seller.getPhone() == null
-                || seller.getPhone().isBlank()) {
+        // Yêu cầu SĐT đã xác minh OTP (A12–A13) khi khôi phục bài đăng.
+        if (!seller.hasVerifiedPhone()) {
             throw new BusinessException(
                     ErrorCode.CONTACT_PHONE_REQUIRED
             );

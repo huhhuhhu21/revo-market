@@ -11,6 +11,7 @@ public record PrivateUserResponse(
         String email,
         String phone,
         boolean emailVerified,
+        boolean phoneVerified,
         String avatarUrl,
         String addressLine,
         String province,

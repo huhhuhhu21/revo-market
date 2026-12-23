@@ -6,6 +6,7 @@ import com.revo.backend.auth.repository.RefreshTokenRepository;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.auth.service.AuthService;
 import com.revo.backend.auth.service.EmailOtpSender;
+import com.revo.backend.auth.service.SmsOtpSender;
 import com.revo.backend.auth.service.TokenService;
 import com.revo.backend.chat.ws.ChatWebSocketHandler;
 import com.revo.backend.location.service.LocationService;
@@ -106,6 +107,7 @@ class PublicUserReputationTest {
                 mock(OtpCodeRepository.class),
                 passwordEncoder,
                 mock(EmailOtpSender.class),
+                mock(SmsOtpSender.class),
                 mock(TokenService.class),
                 mock(RefreshTokenRepository.class),
                 mock(EntityManager.class),

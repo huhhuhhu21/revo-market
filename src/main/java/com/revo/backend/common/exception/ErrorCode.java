@@ -67,6 +67,11 @@ public enum ErrorCode {
             "Tài khoản đã được xác minh."
     ),
 
+    PHONE_ALREADY_VERIFIED(
+            HttpStatus.CONFLICT,
+            "Số điện thoại này đã được xác minh cho tài khoản của bạn."
+    ),
+
     OTP_RESEND_TOO_SOON(
             HttpStatus.TOO_MANY_REQUESTS,
             "Vui lòng đợi ít nhất 60 giây trước khi gửi lại OTP."
@@ -242,7 +247,7 @@ public enum ErrorCode {
 
     CONTACT_PHONE_REQUIRED(
             HttpStatus.FORBIDDEN,
-            "Cần có số điện thoại liên hệ để giao dịch."
+            "Cần xác minh số điện thoại liên hệ để giao dịch."
     ),
 
     INVALID_REQUEST_ID(

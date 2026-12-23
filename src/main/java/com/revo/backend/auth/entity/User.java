@@ -51,6 +51,9 @@ public class User {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified = false;
 
+    @Column(name = "phone_verified", nullable = false)
+    private boolean phoneVerified = false;
+
 
 
     @JdbcTypeCode(SqlTypes.JSON)
@@ -133,6 +136,14 @@ public class User {
 
     public boolean isEmailVerified() {
         return emailVerified;
+    }
+
+    public boolean isPhoneVerified() {
+        return phoneVerified;
+    }
+
+    public boolean hasVerifiedPhone() {
+        return phone != null && !phone.isBlank() && phoneVerified;
     }
 
 
@@ -243,9 +254,12 @@ public class User {
     }
 
 
-    public void updatePhone(String phone) {
+    /**
+     * Chỉ được gọi sau khi xác minh OTP SĐT thành công ở A13 để bảo đảm SĐT không bị ghi khi chưa xác minh.
+     */
+    public void verifyPhone(String phone) {
         this.phone = phone;
-        
+        this.phoneVerified = true;
     }
 
     public void restrict() {

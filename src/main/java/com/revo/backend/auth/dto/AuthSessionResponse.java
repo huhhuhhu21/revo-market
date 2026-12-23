@@ -13,6 +13,7 @@ public record AuthSessionResponse(
             String role,
             String status,
             String fullName,
-            boolean emailVerified
+            boolean emailVerified,
+            boolean phoneVerified
     ) {}
 }

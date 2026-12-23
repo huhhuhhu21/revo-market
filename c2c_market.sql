@@ -553,6 +553,7 @@ CREATE TABLE `users` (
   `avatar_url` varchar(2048) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `status` varchar(32) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'PENDING_VERIFICATION',
   `email_verified` tinyint(1) NOT NULL DEFAULT '0',
+  `phone_verified` tinyint(1) NOT NULL DEFAULT '0',
   `address_line` varchar(255) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `province` varchar(100) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `ward` varchar(100) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
@@ -565,6 +566,7 @@ CREATE TABLE `users` (
   UNIQUE KEY `uq_users_phone` (`phone`),
   KEY `idx_users_status_role` (`status`,`role`),
   CONSTRAINT `chk_users_contact` CHECK ((((`email` is not null) or (`phone` is not null)) and ((`email` is null) or (char_length(trim(`email`)) > 0)) and ((`phone` is null) or (char_length(trim(`phone`)) > 0)))),
+  CONSTRAINT `chk_users_phone_verified` CHECK (((`phone_verified` = 0) or ((`phone` is not null) and (trim(`phone`) <> _utf8mb4'')))),
   CONSTRAINT `chk_users_role` CHECK ((`role` in (_utf8mb4'USER',_utf8mb4'ADMIN'))),
   CONSTRAINT `chk_users_status` CHECK ((`status` in (_utf8mb4'PENDING_VERIFICATION',_utf8mb4'ACTIVE',_utf8mb4'RESTRICTED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=58 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;

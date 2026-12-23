@@ -137,7 +137,8 @@ public class TokenService {
                         user.getRole().name(),
                         user.getStatus().name(),
                         user.getFullName(),
-                        user.isEmailVerified()
+                        user.isEmailVerified(),
+                        user.isPhoneVerified()
                 )
         );
     }

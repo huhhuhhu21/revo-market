@@ -330,9 +330,9 @@ class Wave2ContactLeakIntegrationTest {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO users (role, full_name, email, phone, password_hash, status, email_verified, " +
+                    "INSERT INTO users (role, full_name, email, phone, password_hash, status, email_verified, phone_verified, " +
                             "address_line, province, ward, login_failed_at) " +
-                            "VALUES ('USER', ?, ?, ?, '$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha', 'ACTIVE', 1, " +
+                            "VALUES ('USER', ?, ?, ?, '$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha', 'ACTIVE', 1, 1, " +
                             "'100 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', JSON_ARRAY())",
                     Statement.RETURN_GENERATED_KEYS
             );
