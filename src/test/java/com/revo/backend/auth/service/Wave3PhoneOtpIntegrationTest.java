@@ -5,7 +5,9 @@ import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.CreateListingRequest;
 import com.revo.backend.listing.dto.ListingDetailResponse;
+import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
+import com.revo.backend.listing.entity.WarrantyType;
 import com.revo.backend.listing.service.ListingService;
 import com.revo.backend.media.dto.MediaUploadResponse;
 import com.revo.backend.media.service.MediaService;
@@ -154,6 +156,16 @@ class Wave3PhoneOtpIntegrationTest {
                         categoryId,
                         BigDecimal.valueOf(800_000L),
                         ItemCondition.USED,
+                        ConditionGrade.GOOD,
+                        "JBL",
+                        WarrantyType.NONE,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -227,6 +239,16 @@ class Wave3PhoneOtpIntegrationTest {
                         categoryId,
                         BigDecimal.valueOf(800_000L),
                         ItemCondition.USED,
+                        ConditionGrade.GOOD,
+                        "JBL",
+                        WarrantyType.NONE,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))

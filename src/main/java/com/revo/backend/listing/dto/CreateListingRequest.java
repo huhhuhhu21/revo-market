@@ -1,10 +1,13 @@
 package com.revo.backend.listing.dto;
 
+import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
+import com.revo.backend.listing.entity.WarrantyType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 public record CreateListingRequest(
@@ -29,6 +32,31 @@ public record CreateListingRequest(
 
         @NotNull
         ItemCondition itemCondition,
+
+        @NotNull
+        ConditionGrade conditionGrade,
+
+        @Size(max = 80)
+        String brand,
+
+        WarrantyType warrantyType,
+
+        LocalDate warrantyUntil,
+
+        @Size(max = 500)
+        String includedAccessories,
+
+        Boolean hasOriginalBox,
+
+        Boolean hasReceipt,
+
+        @NotNull
+        Boolean hasDefects,
+
+        @Size(max = 500)
+        String knownDefects,
+
+        Boolean allowNegotiation,
 
         @NotBlank
         @Size(max = 100)

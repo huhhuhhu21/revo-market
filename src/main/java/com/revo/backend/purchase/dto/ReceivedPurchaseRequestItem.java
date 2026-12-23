@@ -1,5 +1,6 @@
 package com.revo.backend.purchase.dto;
 
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import java.time.OffsetDateTime;
@@ -17,5 +18,8 @@ public record ReceivedPurchaseRequestItem(
         OffsetDateTime expiresAt,
         Long orderId,
         boolean canAccept,
-        boolean canReject
+        boolean canReject,
+        PublicUserProfileResponse.BuyerReputation buyerReputation,
+        Long estimatedPlatformFeeAmount,
+        Long estimatedSellerPayoutAmount
 ) {}

@@ -1,6 +1,7 @@
 
 package com.revo.backend.listing.dto;
 
+import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
 import com.revo.backend.listing.entity.ListingStatus;
 
@@ -19,6 +20,9 @@ public record MyListingsResponse(
             String title,
             Long listedPrice,
             ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            boolean allowNegotiation,
             ListingSearchResponse.CategoryCard category,
             String province,
             String ward,

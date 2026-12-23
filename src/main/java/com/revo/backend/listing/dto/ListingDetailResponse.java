@@ -1,10 +1,14 @@
 package com.revo.backend.listing.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
 import com.revo.backend.listing.entity.ListingStatus;
+import com.revo.backend.listing.entity.WarrantyType;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -22,6 +26,16 @@ public record ListingDetailResponse(
         String description,
         Long listedPrice,
         ItemCondition itemCondition,
+        ConditionGrade conditionGrade,
+        String brand,
+        WarrantyType warrantyType,
+        LocalDate warrantyUntil,
+        String includedAccessories,
+        boolean hasOriginalBox,
+        boolean hasReceipt,
+        boolean hasDefects,
+        String knownDefects,
+        boolean allowNegotiation,
         String province,
         String ward,
         ListingStatus status,
@@ -60,7 +74,9 @@ public record ListingDetailResponse(
     public record SellerInfo(
             Long id,
             String fullName,
-            String avatarUrl
+            String avatarUrl,
+            OffsetDateTime joinedAt,
+            PublicUserProfileResponse.SellerReputation reputation
     ) {}
 
     public record CategoryInfo(

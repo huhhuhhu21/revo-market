@@ -6,7 +6,9 @@ import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.listing.dto.CreateListingRequest;
 import com.revo.backend.listing.dto.ListingDetailResponse;
+import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
+import com.revo.backend.listing.entity.WarrantyType;
 import com.revo.backend.listing.service.ListingService;
 import com.revo.backend.media.dto.MediaUploadResponse;
 import com.revo.backend.media.service.MediaService;
@@ -192,6 +194,16 @@ class Wave2ContactLeakIntegrationTest {
                         categoryId,
                         BigDecimal.valueOf(12_000_000L),
                         ItemCondition.USED,
+                        ConditionGrade.LIKE_NEW,
+                        "Apple",
+                        WarrantyType.NONE,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -208,6 +220,16 @@ class Wave2ContactLeakIntegrationTest {
                         categoryId,
                         BigDecimal.valueOf(12_000_000L),
                         ItemCondition.USED,
+                        ConditionGrade.LIKE_NEW,
+                        "Apple",
+                        WarrantyType.NONE,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -225,6 +247,16 @@ class Wave2ContactLeakIntegrationTest {
                         categoryId,
                         BigDecimal.valueOf(12_000_000L),
                         ItemCondition.USED,
+                        ConditionGrade.LIKE_NEW,
+                        "Apple",
+                        WarrantyType.NONE,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        null,
+                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))

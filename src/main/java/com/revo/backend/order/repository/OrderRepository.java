@@ -1,10 +1,14 @@
 package com.revo.backend.order.repository;
 
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.order.entity.Order;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import com.revo.backend.order.entity.OrderStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -978,5 +982,57 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                 row[4] == null ? 0L : ((Number) row[4]).longValue(),
                 row[5] == null ? 0L : ((Number) row[5]).longValue()
         );
+    }
+
+    /**
+     * Truy vấn uy tín phía người mua theo lô cho một tập buyerIds (chống N+1 ở C03).
+     */
+    @Query(value = """
+    SELECT
+        buyer_id,
+        COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN status = 'CANCELED' AND cancel_code = 'DELIVERY_FAILED' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN status = 'CANCELED'
+            AND cancel_code IN ('DELIVERY_FAILED', 'BUYER_CANCEL_IN_TRANSIT', 'PAYMENT_EXPIRED')
+            THEN 1 ELSE 0 END), 0)
+    FROM orders
+    WHERE buyer_id IN (:buyerIds)
+    GROUP BY buyer_id
+    """, nativeQuery = true)
+    List<Object[]> findBuyerReputationRows(@Param("buyerIds") Collection<Long> buyerIds);
+
+    default Map<Long, PublicUserProfileResponse.BuyerReputation> findBuyerReputationsByBuyerIds(
+            Collection<Long> buyerIds
+    ) {
+        Map<Long, PublicUserProfileResponse.BuyerReputation> result = new HashMap<>();
+        if (buyerIds == null || buyerIds.isEmpty()) {
+            return result;
+        }
+        for (Long buyerId : buyerIds) {
+            if (buyerId != null) {
+                result.putIfAbsent(
+                        buyerId,
+                        new PublicUserProfileResponse.BuyerReputation(0L, 0L, 0L, null)
+                );
+            }
+        }
+        if (result.isEmpty()) {
+            return result;
+        }
+        for (Object[] row : findBuyerReputationRows(result.keySet())) {
+            Long buyerId = ((Number) row[0]).longValue();
+            long completedPurchases = row[1] == null ? 0L : ((Number) row[1]).longValue();
+            long deliveryFailed = row[2] == null ? 0L : ((Number) row[2]).longValue();
+            long buyerFaultCanceled = row[3] == null ? 0L : ((Number) row[3]).longValue();
+            PublicUserProfileResponse.BuyerReputation buyerRep =
+                    PublicUserProfileResponse.ReputationSummary.fromCounts(
+                            0L, 0L, 0L,
+                            completedPurchases,
+                            deliveryFailed,
+                            buyerFaultCanceled
+                    ).buyer();
+            result.put(buyerId, buyerRep);
+        }
+        return result;
     }
 }

@@ -1,5 +1,6 @@
 package com.revo.backend.listing.service;
 
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.category.CategoryStatus;
@@ -16,6 +17,7 @@ import com.revo.backend.location.service.LocationService;
 import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import jakarta.persistence.EntityManager;
 import org.springframework.data.domain.*;
@@ -25,8 +27,10 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +61,7 @@ public class ListingService {
     private final NotificationRepository notificationRepository;
     private final LocationService locationService;
     private final ContactLeakFilter contactLeakFilter;
+    private final OrderRepository orderRepository;
 
     public ListingService(
             ListingRepository listingRepository,
@@ -68,7 +73,8 @@ public class ListingService {
             PurchaseRequestRepository purchaseRequestRepository,
             NotificationRepository notificationRepository,
             LocationService locationService,
-            ContactLeakFilter contactLeakFilter
+            ContactLeakFilter contactLeakFilter,
+            OrderRepository orderRepository
     ) {
         this.listingRepository = listingRepository;
         this.imageRepository = imageRepository;
@@ -80,6 +86,7 @@ public class ListingService {
         this.notificationRepository = notificationRepository;
         this.locationService = locationService;
         this.contactLeakFilter = contactLeakFilter;
+        this.orderRepository = orderRepository;
     }
 
     @Transactional(readOnly = true)
@@ -184,6 +191,9 @@ public class ListingService {
                 listing.getTitle(),
                 listing.getListedPrice(),
                 listing.getItemCondition(),
+                listing.getConditionGrade(),
+                listing.getBrand(),
+                listing.isAllowNegotiation(),
                 new ListingSearchResponse.CategoryCard(
                         listing.getCategory().getId(),
                         listing.getCategory().getName()
@@ -367,6 +377,19 @@ public class ListingService {
                 ? resolveOwnerActions(listing)
                 : null;
 
+        // 8b. Tóm tắt uy tín phía người bán cho B03 (không kèm phoneVerified).
+        OrderRepository.UserReputationCounts sellerCounts =
+                orderRepository.findUserReputationCounts(seller.getId());
+        PublicUserProfileResponse.SellerReputation sellerReputation =
+                PublicUserProfileResponse.ReputationSummary.fromCounts(
+                        sellerCounts.completedSalesCount(),
+                        sellerCounts.returnedSalesCount(),
+                        sellerCounts.sellerFaultCanceledCount(),
+                        sellerCounts.completedPurchasesCount(),
+                        sellerCounts.deliveryFailedCount(),
+                        sellerCounts.buyerFaultCanceledCount()
+                ).seller();
+
         // 9. Chuyển Entity sang DTO.
         return new ListingDetailResponse(
                 listing.getId(),
@@ -374,7 +397,11 @@ public class ListingService {
                 new ListingDetailResponse.SellerInfo(
                         seller.getId(),
                         seller.getFullName(),
-                        seller.getAvatarUrl()
+                        seller.getAvatarUrl(),
+                        seller.getCreatedAt() == null
+                                ? null
+                                : seller.getCreatedAt().atOffset(ZoneOffset.UTC),
+                        sellerReputation
                 ),
 
                 new ListingDetailResponse.CategoryInfo(
@@ -387,6 +414,16 @@ public class ListingService {
                 listing.getDescription(),
                 listing.getListedPrice(),
                 listing.getItemCondition(),
+                listing.getConditionGrade(),
+                listing.getBrand(),
+                listing.getWarrantyType(),
+                listing.getWarrantyUntil(),
+                listing.getIncludedAccessories(),
+                listing.isHasOriginalBox(),
+                listing.isHasReceipt(),
+                listing.isHasDefects(),
+                listing.getKnownDefects(),
+                listing.isAllowNegotiation(),
                 listing.getProvince(),
                 listing.getWard(),
                 listing.getStatus(),
@@ -606,12 +643,63 @@ public class ListingService {
             );
         }
 
-        // 4. Chuẩn hóa các chuỗi, lọc rò rỉ liên hệ/địa chỉ trước khi kiểm tra ảnh R2
-        // và xác thực địa giới TP.HCM đang phục vụ.
+        // 4. Chuẩn hóa các chuỗi, kiểm tra 10 trường mô tả chi tiết, lọc rò rỉ liên hệ/địa chỉ
+        //    TRƯỚC khi xác thực ảnh R2, và xác thực địa giới TP.HCM đang phục vụ.
         String title = request.title().trim();
         String description = request.description().trim();
+
+        ConditionGrade conditionGrade = request.conditionGrade();
+        if (conditionGrade == null || !isConditionGradeValid(request.itemCondition(), conditionGrade)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String brand = trimToNull(request.brand());
+        if (brand != null && brand.length() > 80) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        WarrantyType warrantyType = request.warrantyType() == null
+                ? WarrantyType.NONE
+                : request.warrantyType();
+        LocalDate warrantyUntil = request.warrantyUntil();
+        if (warrantyType == WarrantyType.NONE && warrantyUntil != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (warrantyUntil != null && warrantyUntil.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        String includedAccessories = trimToNull(request.includedAccessories());
+        if (includedAccessories != null && includedAccessories.length() > 500) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        boolean hasOriginalBox = Boolean.TRUE.equals(request.hasOriginalBox());
+        boolean hasReceipt = Boolean.TRUE.equals(request.hasReceipt());
+
+        if (request.hasDefects() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        boolean hasDefects = request.hasDefects();
+        String knownDefects = trimToNull(request.knownDefects());
+        if (knownDefects != null && knownDefects.length() > 500) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (hasDefects && knownDefects == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (!hasDefects && knownDefects != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        boolean allowNegotiation = request.allowNegotiation() == null || request.allowNegotiation();
+
         contactLeakFilter.validate(title);
         contactLeakFilter.validate(description);
+        contactLeakFilter.validate(brand);
+        contactLeakFilter.validate(includedAccessories);
+        contactLeakFilter.validate(knownDefects);
+
         ServiceWard canonicalWard = locationService.requireActiveWard(
                 request.province(),
                 request.ward()
@@ -679,6 +767,16 @@ public class ListingService {
                 description,
                 price,
                 request.itemCondition(),
+                conditionGrade,
+                brand,
+                warrantyType,
+                warrantyUntil,
+                includedAccessories,
+                hasOriginalBox,
+                hasReceipt,
+                hasDefects,
+                knownDefects,
+                allowNegotiation,
                 province,
                 ward
         );
@@ -878,6 +976,89 @@ public class ListingService {
 
         ItemCondition condition = patchCondition(patch);
 
+        // 6b. Hợp nhất và kiểm tra 10 trường mô tả chi tiết với dữ liệu hiện tại của bài đăng.
+        ItemCondition effectiveCondition = condition != null ? condition : listing.getItemCondition();
+        ConditionGrade effectiveGrade = patch.has("conditionGrade")
+                ? patchConditionGrade(patch)
+                : listing.getConditionGrade();
+        if (effectiveGrade != null && !isConditionGradeValid(effectiveCondition, effectiveGrade)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        boolean brandPatched = patch.has("brand");
+        String effectiveBrand = brandPatched
+                ? patchNullableText(patch.get("brand"), 80)
+                : listing.getBrand();
+
+        WarrantyType effectiveWarrantyType = patch.has("warrantyType")
+                ? patchWarrantyType(patch)
+                : (listing.getWarrantyType() == null ? WarrantyType.NONE : listing.getWarrantyType());
+        boolean warrantyUntilPatched = patch.has("warrantyUntil");
+        LocalDate effectiveWarrantyUntil;
+        if (warrantyUntilPatched) {
+            effectiveWarrantyUntil = patchNullableDate(patch.get("warrantyUntil"));
+        } else if (effectiveWarrantyType == WarrantyType.NONE) {
+            // Đổi bảo hành về NONE mà không gửi warrantyUntil -> tự động xóa ngày hết hạn cũ.
+            effectiveWarrantyUntil = null;
+        } else {
+            effectiveWarrantyUntil = listing.getWarrantyUntil();
+        }
+        if (effectiveWarrantyType == WarrantyType.NONE && effectiveWarrantyUntil != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (warrantyUntilPatched
+                && effectiveWarrantyUntil != null
+                && effectiveWarrantyUntil.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        boolean accessoriesPatched = patch.has("includedAccessories");
+        String effectiveIncludedAccessories = accessoriesPatched
+                ? patchNullableText(patch.get("includedAccessories"), 500)
+                : listing.getIncludedAccessories();
+
+        boolean effectiveHasOriginalBox = patch.has("hasOriginalBox")
+                ? patchBoolean(patch, "hasOriginalBox")
+                : listing.isHasOriginalBox();
+        boolean effectiveHasReceipt = patch.has("hasReceipt")
+                ? patchBoolean(patch, "hasReceipt")
+                : listing.isHasReceipt();
+
+        boolean effectiveHasDefects = patch.has("hasDefects")
+                ? patchBoolean(patch, "hasDefects")
+                : listing.isHasDefects();
+        boolean knownDefectsPatched = patch.has("knownDefects");
+        String effectiveKnownDefects;
+        if (knownDefectsPatched) {
+            effectiveKnownDefects = patchNullableText(patch.get("knownDefects"), 500);
+        } else if (!effectiveHasDefects) {
+            // Đổi hasDefects sang false mà không gửi knownDefects -> tự động xóa mô tả lỗi cũ.
+            effectiveKnownDefects = null;
+        } else {
+            effectiveKnownDefects = listing.getKnownDefects();
+        }
+        if (!effectiveHasDefects && effectiveKnownDefects != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (effectiveHasDefects && effectiveKnownDefects == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        boolean effectiveAllowNegotiation = patch.has("allowNegotiation")
+                ? patchBoolean(patch, "allowNegotiation")
+                : listing.isAllowNegotiation();
+
+        // Lọc rò rỉ liên hệ/địa chỉ cho các trường text chi tiết có mặt trong patch TRƯỚC resolvePatchImages.
+        if (brandPatched && effectiveBrand != null) {
+            contactLeakFilter.validate(effectiveBrand);
+        }
+        if (accessoriesPatched && effectiveIncludedAccessories != null) {
+            contactLeakFilter.validate(effectiveIncludedAccessories);
+        }
+        if (knownDefectsPatched && effectiveKnownDefects != null) {
+            contactLeakFilter.validate(effectiveKnownDefects);
+        }
+
         // Chỉ kiểm tra danh mục ACTIVE khi client đổi sang categoryId khác với hiện tại.
         Category category = null;
 
@@ -920,6 +1101,18 @@ public class ListingService {
                 condition,
                 province,
                 ward
+        );
+        listing.applyDetailFields(
+                effectiveGrade,
+                effectiveBrand,
+                effectiveWarrantyType,
+                effectiveWarrantyUntil,
+                effectiveIncludedAccessories,
+                effectiveHasOriginalBox,
+                effectiveHasReceipt,
+                effectiveHasDefects,
+                effectiveKnownDefects,
+                effectiveAllowNegotiation
         );
 
         // 9. Chỉ thay ảnh nếu client có gửi images.
@@ -1011,6 +1204,16 @@ public class ListingService {
                 "categoryId",
                 "listedPrice",
                 "itemCondition",
+                "conditionGrade",
+                "brand",
+                "warrantyType",
+                "warrantyUntil",
+                "includedAccessories",
+                "hasOriginalBox",
+                "hasReceipt",
+                "hasDefects",
+                "knownDefects",
+                "allowNegotiation",
                 "province",
                 "ward",
                 "images"
@@ -1095,6 +1298,88 @@ public class ListingService {
                     ErrorCode.VALIDATION_ERROR
             );
         };
+    }
+
+    private static boolean isConditionGradeValid(ItemCondition condition, ConditionGrade grade) {
+        if (condition == null || grade == null) {
+            return false;
+        }
+        if (condition == ItemCondition.NEW) {
+            return grade == ConditionGrade.UNOPENED;
+        }
+        return grade != ConditionGrade.UNOPENED;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private ConditionGrade patchConditionGrade(JsonNode patch) {
+        JsonNode value = patch.get("conditionGrade");
+        if (value == null || !value.isTextual()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        try {
+            return ConditionGrade.valueOf(value.textValue().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private WarrantyType patchWarrantyType(JsonNode patch) {
+        JsonNode value = patch.get("warrantyType");
+        if (value == null || !value.isTextual()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        try {
+            return WarrantyType.valueOf(value.textValue().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private LocalDate patchNullableDate(JsonNode value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isTextual()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String text = value.textValue().trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private String patchNullableText(JsonNode value, int maxLength) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isTextual()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String normalized = value.textValue().trim();
+        if (normalized.length() > maxLength) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    private boolean patchBoolean(JsonNode patch, String field) {
+        JsonNode value = patch.get(field);
+        if (value == null || !value.isBoolean()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        return value.booleanValue();
     }
     private record SelectedImage(
             String imageUrl,
@@ -1484,6 +1769,9 @@ public class ListingService {
                 card.title(),
                 card.listedPrice(),
                 card.itemCondition(),
+                card.conditionGrade(),
+                card.brand(),
+                card.allowNegotiation(),
                 card.category(),
                 card.province(),
                 card.ward(),

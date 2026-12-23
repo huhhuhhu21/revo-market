@@ -1,5 +1,6 @@
 package com.revo.backend.purchase.service;
 
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
@@ -43,6 +44,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
 
@@ -179,6 +182,12 @@ public class PurchaseRequestService {
                 || listing.isAdminHidden()
                 || listing.getHiddenReasonType() != null) {
             throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
+        }
+
+        // Nếu bài đăng không cho phép trả giá, yêu cầu mua phải đặt đúng giá niêm yết.
+        if (!listing.isAllowNegotiation()
+                && !input.offeredPrice().equals(listing.getListedPrice())) {
+            throw new BusinessException(ErrorCode.NEGOTIATION_NOT_ALLOWED);
         }
 
         if (seller == null
@@ -383,6 +392,13 @@ public class PurchaseRequestService {
         List<PurchaseRequest> requests = requestPage.getContent();
         Map<Long, OrderLink> orderLinks = loadOrderLinks(requests);
 
+        // Nạp uy tín người mua theo lô (1 truy vấn cho cả trang, chống N+1).
+        Set<Long> buyerIds = requests.stream()
+                .map(r -> r.getBuyer().getId())
+                .collect(Collectors.toSet());
+        Map<Long, PublicUserProfileResponse.BuyerReputation> buyerReputations =
+                orderRepository.findBuyerReputationsByBuyerIds(buyerIds);
+
         List<ReceivedPurchaseRequestItem> result = new ArrayList<>(requests.size());
 
         for (PurchaseRequest request : requests) {
@@ -417,6 +433,12 @@ public class PurchaseRequestService {
             boolean detailAccessible = !listing.isDeleted();
             long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
             long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
+            PublicUserProfileResponse.BuyerReputation buyerReputation = buyerReputations.getOrDefault(
+                    buyer.getId(),
+                    new PublicUserProfileResponse.BuyerReputation(0L, 0L, 0L, null)
+            );
+            PlatformFeeService.PlatformFeeBreakdown estimatedFee =
+                    platformFeeService.calculate(request.getOfferedPrice());
 
             result.add(new ReceivedPurchaseRequestItem(
                     request.getId(),
@@ -438,7 +460,10 @@ public class PurchaseRequestService {
                     request.getExpiresAt().atOffset(ZoneOffset.UTC),
                     orderLink == null ? null : orderLink.orderId(),
                     canAccept,
-                    canReject
+                    canReject,
+                    buyerReputation,
+                    estimatedFee.feeAmount(),
+                    estimatedFee.sellerPayoutAmount()
             ));
         }
 
@@ -694,6 +719,22 @@ public class PurchaseRequestService {
                         request.getDeliveryWard()
                 );
 
+        // Chỉ trả uy tín người mua và dự tính phí sàn/thực nhận cho phía người bán ở C04.
+        PublicUserProfileResponse.BuyerReputation buyerReputation = null;
+        Long estimatedPlatformFeeAmount = null;
+        Long estimatedSellerPayoutAmount = null;
+        if (isSeller) {
+            buyerReputation = orderRepository.findBuyerReputationsByBuyerIds(List.of(buyer.getId()))
+                    .getOrDefault(
+                            buyer.getId(),
+                            new PublicUserProfileResponse.BuyerReputation(0L, 0L, 0L, null)
+                    );
+            PlatformFeeService.PlatformFeeBreakdown estimatedFee =
+                    platformFeeService.calculate(request.getOfferedPrice());
+            estimatedPlatformFeeAmount = estimatedFee.feeAmount();
+            estimatedSellerPayoutAmount = estimatedFee.sellerPayoutAmount();
+        }
+
         return new PurchaseRequestResponse(
                 request.getId(),
 
@@ -738,7 +779,10 @@ public class PurchaseRequestService {
 
                 canAccept,
                 canReject,
-                canWithdraw
+                canWithdraw,
+                buyerReputation,
+                estimatedPlatformFeeAmount,
+                estimatedSellerPayoutAmount
         );
     }
 

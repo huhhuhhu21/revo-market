@@ -345,6 +345,16 @@ CREATE TABLE `product_listings` (
   `description` varchar(2000) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `listed_price` bigint unsigned NOT NULL COMMENT 'Whole-number VND; informational price',
   `item_condition` varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL,
+  `condition_grade` varchar(24) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
+  `brand` varchar(80) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
+  `warranty_type` varchar(24) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'NONE',
+  `warranty_until` date DEFAULT NULL,
+  `included_accessories` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
+  `has_original_box` tinyint(1) NOT NULL DEFAULT '0',
+  `has_receipt` tinyint(1) NOT NULL DEFAULT '0',
+  `has_defects` tinyint(1) NOT NULL DEFAULT '0',
+  `known_defects` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
+  `allow_negotiation` tinyint(1) NOT NULL DEFAULT '1',
   `province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `status` varchar(24) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'AVAILABLE',
@@ -360,9 +370,12 @@ CREATE TABLE `product_listings` (
   CONSTRAINT `fk_listings_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`),
   CONSTRAINT `fk_listings_seller` FOREIGN KEY (`seller_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_listings_condition` CHECK ((`item_condition` in (_utf8mb4'NEW',_utf8mb4'USED'))),
+  CONSTRAINT `chk_listings_condition_grade` CHECK (((`condition_grade` is null) or ((`item_condition` = _utf8mb4'NEW') and (`condition_grade` = _utf8mb4'UNOPENED')) or ((`item_condition` = _utf8mb4'USED') and (`condition_grade` in (_utf8mb4'LIKE_NEW',_utf8mb4'GOOD',_utf8mb4'FAIR',_utf8mb4'HEAVILY_USED'))))),
+  CONSTRAINT `chk_listings_defects` CHECK ((((`has_defects` = 0) and (`known_defects` is null)) or ((`has_defects` = 1) and (`known_defects` is not null) and (char_length(trim(`known_defects`)) > 0)))),
   CONSTRAINT `chk_listings_hide_reason` CHECK ((((`status` = _utf8mb4'HIDDEN') and (`hidden_reason_type` is not null) and (`hidden_reason_type` in (_utf8mb4'SELLER',_utf8mb4'RETURNED'))) or ((`status` <> _utf8mb4'HIDDEN') and (`hidden_reason_type` is null)))),
   CONSTRAINT `chk_listings_price` CHECK ((`listed_price` > 0)),
-  CONSTRAINT `chk_listings_status` CHECK ((`status` in (_utf8mb4'AVAILABLE',_utf8mb4'IN_TRANSACTION',_utf8mb4'HIDDEN',_utf8mb4'SOLD')))
+  CONSTRAINT `chk_listings_status` CHECK ((`status` in (_utf8mb4'AVAILABLE',_utf8mb4'IN_TRANSACTION',_utf8mb4'HIDDEN',_utf8mb4'SOLD'))),
+  CONSTRAINT `chk_listings_warranty` CHECK (((`warranty_type` in (_utf8mb4'NONE',_utf8mb4'MANUFACTURER',_utf8mb4'SHOP')) and ((`warranty_type` <> _utf8mb4'NONE') or (`warranty_until` is null))))
 ) ENGINE=InnoDB AUTO_INCREMENT=199 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 

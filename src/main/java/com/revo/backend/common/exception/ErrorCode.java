@@ -809,6 +809,10 @@ public enum ErrorCode {
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Không được chia sẻ thông tin liên hệ hoặc địa chỉ chi tiết ngoài hệ thống."
     ),
+    NEGOTIATION_NOT_ALLOWED(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Người bán không cho phép trả giá cho sản phẩm này. Vui lòng mua đúng giá niêm yết."
+    ),
 
     METHOD_NOT_ALLOWED(
             HttpStatus.METHOD_NOT_ALLOWED,

@@ -1,5 +1,7 @@
 package com.revo.backend.purchase.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.revo.backend.auth.dto.PublicUserProfileResponse;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.purchase.entity.PurchaseRequest;
 import com.revo.backend.purchase.entity.PurchaseRequestStatus;
@@ -26,7 +28,13 @@ public record PurchaseRequestResponse(
         Long orderId,
         boolean canAccept,
         boolean canReject,
-        boolean canWithdraw
+        boolean canWithdraw,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        PublicUserProfileResponse.BuyerReputation buyerReputation,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long estimatedPlatformFeeAmount,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long estimatedSellerPayoutAmount
 ) {
     public record ListingRef(Long id, String currentTitle, boolean detailAccessible) {}
     public record Party(Long id, String fullName) {}
@@ -69,7 +77,10 @@ public record PurchaseRequestResponse(
                 null,   // C05 chưa tạo đơn.
                 false,  // Người gửi C01 là BUYER, không có quyền accept.
                 false,
-                true    // Có thể rút khi đang PENDING và chưa hết hạn.
+                true,   // Có thể rút khi đang PENDING và chưa hết hạn.
+                null,
+                null,
+                null
         );
     }
 

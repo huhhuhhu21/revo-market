@@ -4,6 +4,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.category.entity.Category;
 import jakarta.persistence.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -34,6 +35,38 @@ public class ProductListing {
     @Enumerated(EnumType.STRING)
     @Column(name = "item_condition", nullable = false, length = 16)
     private ItemCondition itemCondition;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "condition_grade", length = 24)
+    private ConditionGrade conditionGrade;
+
+    @Column(name = "brand", length = 80)
+    private String brand;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "warranty_type", nullable = false, length = 24)
+    private WarrantyType warrantyType = WarrantyType.NONE;
+
+    @Column(name = "warranty_until")
+    private LocalDate warrantyUntil;
+
+    @Column(name = "included_accessories", length = 500)
+    private String includedAccessories;
+
+    @Column(name = "has_original_box", nullable = false)
+    private boolean hasOriginalBox = false;
+
+    @Column(name = "has_receipt", nullable = false)
+    private boolean hasReceipt = false;
+
+    @Column(name = "has_defects", nullable = false)
+    private boolean hasDefects = false;
+
+    @Column(name = "known_defects", length = 500)
+    private String knownDefects;
+
+    @Column(name = "allow_negotiation", nullable = false)
+    private boolean allowNegotiation = true;
 
     @Column(name = "province", nullable = false, length = 100)
     private String province;
@@ -79,6 +112,16 @@ public class ProductListing {
     public String getTitle() { return title; }
     public Long getListedPrice() { return listedPrice; }
     public ItemCondition getItemCondition() { return itemCondition; }
+    public ConditionGrade getConditionGrade() { return conditionGrade; }
+    public String getBrand() { return brand; }
+    public WarrantyType getWarrantyType() { return warrantyType; }
+    public LocalDate getWarrantyUntil() { return warrantyUntil; }
+    public String getIncludedAccessories() { return includedAccessories; }
+    public boolean isHasOriginalBox() { return hasOriginalBox; }
+    public boolean isHasReceipt() { return hasReceipt; }
+    public boolean isHasDefects() { return hasDefects; }
+    public String getKnownDefects() { return knownDefects; }
+    public boolean isAllowNegotiation() { return allowNegotiation; }
     public String getProvince() { return province; }
     public String getWard() { return ward; }
     public ListingStatus getStatus() { return status; }
@@ -110,6 +153,16 @@ public class ProductListing {
             String description,
             Long listedPrice,
             ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            boolean hasOriginalBox,
+            boolean hasReceipt,
+            boolean hasDefects,
+            String knownDefects,
+            boolean allowNegotiation,
             String province,
             String ward
     ) {
@@ -121,6 +174,16 @@ public class ProductListing {
         listing.description = description;
         listing.listedPrice = listedPrice;
         listing.itemCondition = itemCondition;
+        listing.conditionGrade = conditionGrade;
+        listing.brand = brand;
+        listing.warrantyType = warrantyType == null ? WarrantyType.NONE : warrantyType;
+        listing.warrantyUntil = warrantyUntil;
+        listing.includedAccessories = includedAccessories;
+        listing.hasOriginalBox = hasOriginalBox;
+        listing.hasReceipt = hasReceipt;
+        listing.hasDefects = hasDefects;
+        listing.knownDefects = knownDefects;
+        listing.allowNegotiation = allowNegotiation;
         listing.province = province;
         listing.ward = ward;
 
@@ -130,6 +193,34 @@ public class ProductListing {
         listing.deleted = false;
 
         return listing;
+    }
+
+    /**
+     * Ghi nhận toàn bộ 10 trường chi tiết đã được hợp nhất và xác thực từ JSON PATCH (B08),
+     * cho phép phân biệt rõ trường bị bỏ qua với trường gửi null để xóa giá trị.
+     */
+    public void applyDetailFields(
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            boolean hasOriginalBox,
+            boolean hasReceipt,
+            boolean hasDefects,
+            String knownDefects,
+            boolean allowNegotiation
+    ) {
+        this.conditionGrade = conditionGrade;
+        this.brand = brand;
+        this.warrantyType = warrantyType == null ? WarrantyType.NONE : warrantyType;
+        this.warrantyUntil = warrantyUntil;
+        this.includedAccessories = includedAccessories;
+        this.hasOriginalBox = hasOriginalBox;
+        this.hasReceipt = hasReceipt;
+        this.hasDefects = hasDefects;
+        this.knownDefects = knownDefects;
+        this.allowNegotiation = allowNegotiation;
     }
 
     public void applyEditablePatch(

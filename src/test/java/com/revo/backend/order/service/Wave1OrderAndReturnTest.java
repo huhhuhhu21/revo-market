@@ -13,6 +13,7 @@ import com.revo.backend.location.service.LocationService;
 import com.revo.backend.location.service.ShippingFeeService;
 import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.repository.NotificationRepository;
+import com.revo.backend.order.config.PlatformFeeConfig;
 import com.revo.backend.order.dto.CreateReturnRequest;
 import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.CodStatus;
@@ -78,7 +79,14 @@ class Wave1OrderAndReturnTest {
         purchaseRequestRepository = mock(PurchaseRequestRepository.class);
         LocationService locationService = mock(LocationService.class);
         ShippingFeeService shippingFeeService = mock(ShippingFeeService.class);
-        PlatformFeeService platformFeeService = mock(PlatformFeeService.class);
+        PlatformFeeService platformFeeService = new PlatformFeeService(new PlatformFeeConfig(
+                100_000L,
+                1_000_000L,
+                new BigDecimal("10.00"),
+                new BigDecimal("5.00"),
+                new BigDecimal("3.00"),
+                150_000L
+        ));
 
         timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 2880L, 2880L, 4320L, 15L);
 
