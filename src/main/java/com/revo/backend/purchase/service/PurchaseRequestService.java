@@ -4,6 +4,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.util.ContactMaskingUtils;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
@@ -669,9 +670,25 @@ public class PurchaseRequestService {
         boolean canWithdraw =
                 isBuyer && pending;
 
-        // 8. Trả DTO đầy đủ.
+        // 8. Trả DTO đầy đủ; phía người bán chỉ thấy SĐT đã che và ẩn địa chỉ chi tiết.
         long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
         long totalAmount = Math.addExact(request.getOfferedPrice(), shippingFee);
+        PurchaseRequestResponse.DeliveryContact deliveryContact = isSeller
+                ? new PurchaseRequestResponse.DeliveryContact(
+                        request.getRecipientName(),
+                        ContactMaskingUtils.maskPhone(request.getRecipientPhone()),
+                        null,
+                        request.getDeliveryProvince(),
+                        request.getDeliveryWard()
+                )
+                : new PurchaseRequestResponse.DeliveryContact(
+                        request.getRecipientName(),
+                        request.getRecipientPhone(),
+                        request.getDeliveryAddressLine(),
+                        request.getDeliveryProvince(),
+                        request.getDeliveryWard()
+                );
+
         return new PurchaseRequestResponse(
                 request.getId(),
 
@@ -694,13 +711,7 @@ public class PurchaseRequestService {
                 request.getNote(),
                 status,
 
-                new PurchaseRequestResponse.DeliveryContact(
-                        request.getRecipientName(),
-                        request.getRecipientPhone(),
-                        request.getDeliveryAddressLine(),
-                        request.getDeliveryProvince(),
-                        request.getDeliveryWard()
-                ),
+                deliveryContact,
 
                 request.getCreatedAt().atOffset(
                         ZoneOffset.UTC

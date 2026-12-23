@@ -84,6 +84,9 @@ public class Order {
     @Column(name = "delivered_at")
     private LocalDateTime deliveredAt;
 
+    @Column(name = "delivered_recorded_at")
+    private LocalDateTime deliveredRecordedAt;
+
     @Column(name = "picked_up_at")
     private LocalDateTime pickedUpAt;
 
@@ -184,6 +187,19 @@ public class Order {
 
     public LocalDateTime getDeliveredAt() {
         return deliveredAt;
+    }
+
+    public LocalDateTime getDeliveredRecordedAt() {
+        return deliveredRecordedAt;
+    }
+
+    /**
+     * Mốc tính cửa sổ 48h trả hàng / tự hoàn thành và 72h quyết toán COD:
+     * ưu tiên thời điểm hệ thống ghi nhận giao hàng (deliveredRecordedAt) để việc ADMIN nhập actualAt
+     * lùi quá khứ không làm hụt quyền lợi của người mua; fallback về deliveredAt cho dữ liệu cũ.
+     */
+    public LocalDateTime getReturnWindowBaseTime() {
+        return deliveredRecordedAt != null ? deliveredRecordedAt : deliveredAt;
     }
 
     public LocalDateTime getPickedUpAt() {
@@ -359,11 +375,14 @@ public class Order {
                 && codStatus == CodStatus.HELD && codCollectedAt != null);
 
         if (status != OrderStatus.IN_TRANSIT || pickedUpAt == null
-                || deliveredAt != null || !validCod) {
+                || deliveredAt != null || deliveredRecordedAt != null
+                || actualAt == null || recordedAt == null
+                || recordedAt.isBefore(actualAt) || !validCod) {
             throw new IllegalStateException("Order is not ready for delivery");
         }
 
         this.deliveredAt = actualAt;
+        this.deliveredRecordedAt = recordedAt;
         this.status = OrderStatus.DELIVERED;
 
         if (paymentMethod == PaymentMethod.COD) {
@@ -392,7 +411,7 @@ public class Order {
         this.status = OrderStatus.COMPLETED;
         this.completedAt = now;
         this.updatedAt = now;
-        // COD giữ HELD. Job riêng mới được phép SETTLED từ deliveredAt + 72h.
+        // COD giữ HELD. Job riêng mới được phép SETTLED từ mốc deliveredRecordedAt (fallback deliveredAt) + 72h.
     }
 
     public void finishReturnAndRefund(LocalDateTime recordedAt) {
@@ -452,10 +471,12 @@ public class Order {
 
 
     public void settleCod(LocalDateTime now, long settleMinutes) {
+        LocalDateTime windowBase = getReturnWindowBaseTime();
         if (status != OrderStatus.COMPLETED
                 || completedAt == null
                 || deliveredAt == null
-                || now.isBefore(deliveredAt.plusMinutes(settleMinutes))
+                || windowBase == null
+                || now.isBefore(windowBase.plusMinutes(settleMinutes))
                 || codStatus != CodStatus.HELD
                 || codCollectedAt == null
                 || codSettledAt != null

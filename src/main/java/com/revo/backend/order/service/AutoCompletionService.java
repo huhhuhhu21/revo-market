@@ -85,7 +85,10 @@ public class AutoCompletionService {
             );
         }
 
-        LocalDateTime deadline = deliveredAt.plusMinutes(timeoutConfig.getAutoCompleteMinutes());
+        // Tính hạn tự hoàn thành từ thời điểm hệ thống ghi nhận giao hàng (fallback deliveredAt)
+        // để việc ADMIN nhập actualAt lùi quá khứ không làm hụt cửa sổ 48h của người mua.
+        LocalDateTime windowBase = order.getReturnWindowBaseTime();
+        LocalDateTime deadline = windowBase.plusMinutes(timeoutConfig.getAutoCompleteMinutes());
 
         // Chưa đủ 48 giờ thì không hoàn thành.
         if (now.isBefore(deadline)) {

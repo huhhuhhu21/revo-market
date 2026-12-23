@@ -171,7 +171,7 @@ public class AdminDeliveryService {
         String recordedIso = utc(recordedAt).toString();
 
         // Ghi nhận muộn vẫn được xử lý nếu actualAt hợp lệ.
-        // Mốc trả hàng 48h / quyết toán 72h luôn dựa vào deliveredAt = actualAt.
+        // Mốc trả hàng 48h / tự hoàn thành / quyết toán 72h dựa vào deliveredRecordedAt = recordedAt.
 
         // 9. Giao hàng thành công bình thường.
         order.recordDelivered(actualAt, recordedAt);

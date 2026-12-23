@@ -4,6 +4,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
+import com.revo.backend.common.util.ContactMaskingUtils;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
@@ -472,21 +473,25 @@ public class OrderService {
                         && !conditions.activeReturn();
 
         // 9. Quyền yêu cầu trả hàng.
-        // Đã COMPLETED sớm vẫn có thể trả trong 48 giờ.
+        // Đã COMPLETED sớm vẫn có thể trả trong 48 giờ tính từ mốc hệ thống ghi nhận giao hàng.
+        // Buyer bị RESTRICTED nhưng đã xác thực email vẫn được yêu cầu trả hàng cho đơn hợp lệ.
         boolean returnableStatus =
                 order.getStatus() == OrderStatus.DELIVERED
                         || order.getStatus() == OrderStatus.COMPLETED;
 
+        LocalDateTime returnWindowBase = order.getReturnWindowBaseTime();
         boolean withinReturnWindow =
                 order.getDeliveredAt() != null
+                        && returnWindowBase != null
                         && !now.isBefore(order.getDeliveredAt())
                         && !now.isAfter(
-                        order.getDeliveredAt().plusMinutes(timeoutConfig.getReturnWindowMinutes())
+                        returnWindowBase.plusMinutes(timeoutConfig.getReturnWindowMinutes())
                 );
 
         boolean canRequestReturn =
                 isBuyer
-                        && order.getBuyer().getStatus() == User.Status.ACTIVE
+                        && order.getBuyer().isEmailVerified()
+                        && order.getBuyer().getStatus() != User.Status.PENDING_VERIFICATION
                         && returnableStatus
                         && withinReturnWindow
                         && order.getCodStatus() == CodStatus.HELD
@@ -523,6 +528,24 @@ public class OrderService {
                 ? null
                 : utc(order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()));
 
+        // Phía người bán chỉ nhận SĐT đã che và ẩn địa chỉ chi tiết; BUYER và ADMIN giữ nguyên đầy đủ.
+        boolean isSellerViewer = !isBuyer && !isAdmin;
+        PurchaseRequestResponse.DeliveryContact deliveryContact = isSellerViewer
+                ? new PurchaseRequestResponse.DeliveryContact(
+                        order.getRecipientName(),
+                        ContactMaskingUtils.maskPhone(order.getRecipientPhone()),
+                        null,
+                        order.getDeliveryProvince(),
+                        order.getDeliveryWard()
+                )
+                : new PurchaseRequestResponse.DeliveryContact(
+                        order.getRecipientName(),
+                        order.getRecipientPhone(),
+                        order.getDeliveryAddressLine(),
+                        order.getDeliveryProvince(),
+                        order.getDeliveryWard()
+                );
+
         return new OrderDetailResponse(
                 order.getId(),
                 order.getPurchaseRequest().getId(),
@@ -544,13 +567,7 @@ public class OrderService {
                 order.getSellerPayoutAmount(),
                 order.getStatus(),
                 order.getCodStatus(),
-                new PurchaseRequestResponse.DeliveryContact(
-                        order.getRecipientName(),
-                        order.getRecipientPhone(),
-                        order.getDeliveryAddressLine(),
-                        order.getDeliveryProvince(),
-                        order.getDeliveryWard()
-                ),
+                deliveryContact,
                 pickupDeadline,
                 utc(order.getPaymentExpiresAt()),
                 utc(order.getPickedUpAt()),

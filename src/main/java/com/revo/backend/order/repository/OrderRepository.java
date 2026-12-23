@@ -704,7 +704,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     WHERE o.status = 'DELIVERED'
       AND o.cod_status = 'HELD'
       AND o.delivered_at IS NOT NULL
-      AND o.delivered_at <= :cutoff
+      AND COALESCE(o.delivered_recorded_at, o.delivered_at) <= :cutoff
       AND o.completed_at IS NULL
       AND o.cod_collected_at IS NOT NULL
       AND o.cod_settled_at IS NULL
@@ -737,7 +737,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     WHERE o.status = 'COMPLETED'
       AND o.cod_status = 'HELD'
       AND o.delivered_at IS NOT NULL
-      AND o.delivered_at <= :cutoff
+      AND COALESCE(o.delivered_recorded_at, o.delivered_at) <= :cutoff
       AND o.completed_at IS NOT NULL
       AND o.cod_collected_at IS NOT NULL
       AND o.cod_settled_at IS NULL

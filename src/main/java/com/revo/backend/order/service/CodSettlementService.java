@@ -77,8 +77,9 @@ public class CodSettlementService {
             );
         }
 
-        // 4. Chưa đủ 72 giờ thì không quyết toán.
-        if (now.isBefore(deliveredAt.plusMinutes(timeoutConfig.getCodSettleMinutes()))) {
+        // 4. Chưa đủ 72 giờ kể từ thời điểm hệ thống ghi nhận giao hàng (fallback deliveredAt) thì không quyết toán.
+        LocalDateTime windowBase = order.getReturnWindowBaseTime();
+        if (now.isBefore(windowBase.plusMinutes(timeoutConfig.getCodSettleMinutes()))) {
             return false;
         }
 

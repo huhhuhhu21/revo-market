@@ -140,9 +140,9 @@ public class MediaService {
                     ErrorCode.ACCOUNT_NOT_VERIFIED
             );
         }
-        // USER bị RESTRICTED vẫn được upload REPORT_EVIDENCE để khiếu nại đơn của mình,
-        // nhưng không được upload ảnh đăng bài hay ảnh trả hàng mới.
-        if (user.getStatus() != User.Status.ACTIVE && !isReportEvidence) {
+        // USER bị RESTRICTED vẫn được upload REPORT_EVIDENCE (khiếu nại đơn) và RETURN_EVIDENCE
+        // (yêu cầu trả hàng cho đơn hợp lệ), nhưng không được upload LISTING_IMAGE hay CHAT_MESSAGE.
+        if (user.getStatus() != User.Status.ACTIVE && !isReportEvidence && !isReturnEvidence) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_RESTRICTED
             );

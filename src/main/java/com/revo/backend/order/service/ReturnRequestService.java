@@ -178,14 +178,9 @@ public class ReturnRequestService {
             );
         }
 
-        // 6. Chỉ tài khoản ACTIVE được tạo yêu cầu mới.
-        if (buyer.getStatus() == User.Status.RESTRICTED) {
-            throw new BusinessException(
-                    ErrorCode.ACCOUNT_RESTRICTED
-            );
-        }
-
-        if (buyer.getStatus() != User.Status.ACTIVE) {
+        // 6. Cho phép tài khoản đã xác thực email (kể cả RESTRICTED) tạo yêu cầu trả hàng cho đơn hợp lệ.
+        if (!buyer.isEmailVerified()
+                || buyer.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_NOT_VERIFIED
             );
@@ -206,10 +201,17 @@ public class ReturnRequestService {
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
 
-        // 8. Kiểm tra hạn 48 giờ.
+        // 8. Kiểm tra hạn 48 giờ tính từ mốc hệ thống ghi nhận giao hàng (fallback deliveredAt).
         // Đúng mốc deadline vẫn hợp lệ.
+        LocalDateTime windowBase = order.getReturnWindowBaseTime();
+        if (windowBase == null) {
+            throw new BusinessException(
+                    ErrorCode.ORDER_NOT_ELIGIBLE_FOR_RETURN
+            );
+        }
+
         LocalDateTime deadline =
-                order.getDeliveredAt().plusMinutes(
+                windowBase.plusMinutes(
                         timeoutConfig.getReturnWindowMinutes()
                 );
 
