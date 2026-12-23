@@ -4,6 +4,8 @@ import com.revo.backend.report.entity.Report;
 import com.revo.backend.report.entity.ReportStatus;
 import com.revo.backend.report.entity.ReportType;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -109,4 +111,20 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
             @Param("orderId") Long orderId,
             Pageable pageable
     );
+
+    /**
+     * Thống kê báo cáo/khiếu nại theo lô cho từng người dùng bị báo cáo (E13, chống N+1).
+     * Cột trả về: [reported_user_id, pending_user_reports, pending_all_reports, total_reports].
+     */
+    @Query(value = """
+        SELECT
+            reported_user_id,
+            COALESCE(SUM(CASE WHEN type = 'USER_REPORT' AND status = 'PENDING' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0),
+            COUNT(*)
+        FROM reports
+        WHERE reported_user_id IN (:userIds)
+        GROUP BY reported_user_id
+        """, nativeQuery = true)
+    List<Object[]> countModerationStatsByReportedUserIds(@Param("userIds") Collection<Long> userIds);
 }

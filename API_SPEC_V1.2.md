@@ -5,7 +5,7 @@
 **Nền tảng:** Flutter Android · Spring Boot 4.1.2 (Java 25, Hibernate 7, Jackson 3 `tools.jackson.*`) · MySQL 8 (17 bảng, UTC) · Cloudflare R2 · VNPay Sandbox · DeepSeek AI (`deepseek-flash`) · Mailpit  
 **Base URL REST:** `/api/v1`  
 **WebSocket Endpoint:** `/ws/chat`  
-**Tổng số endpoint:** **82 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
+**Tổng số endpoint:** **83 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
 **Swagger UI (Local):** `http://localhost:8080/swagger-ui/index.html` (bật/tắt qua `app.swagger.enabled`)
 
 ---
@@ -17,7 +17,7 @@
 | **V1.0** | 10/12/2026 | Bản đặc tả thống nhất 74 REST endpoint + 1 WebSocket `/ws/chat`. |
 | **V1.1** | 13/12/2026 | Thêm Nhóm L (`L01–L02`), ràng buộc 102 phường/xã TP.HCM, phí giao hàng & phí sàn theo bậc giá có trần, chỉ số uy tín công khai `A14`, doanh thu sàn `G04`, 169 mã `ErrorCode` (76 REST + 1 WS). |
 | **V1.1.1** | 15/12/2026 | Thêm `D04b POST /api/v1/admin/orders/{orderId}/pickup-failed` (`cancel_code = PICKUP_FAILED`, tổng 9 giá trị), nâng tổng lên 77 REST + 1 WS. |
-| **V1.2** | 23/12/2026 | **Đồng bộ trọn bộ 7 đợt nâng cấp V1.4 (+5 REST endpoint → 82 REST + 1 WS):**<br>- **Đợt 1:** `orders.delivered_recorded_at` bảo vệ cửa sổ 48h/72h; mở `B06 (RETURN_EVIDENCE)` và `D01` cho `USER RESTRICTED`; che `recipientPhone` (`09******78` / `+84******78`) và ẩn `deliveryAddressLine` phía người bán ở `C04`, `C09`.<br>- **Đợt 2:** Thêm `ContactLeakFilter` (`422 CONTACT_INFO_NOT_ALLOWED`) tại `F03`, `B07`, `B08`, `C01` (`note`).<br>- **Đợt 3 (+2 REST):** Thêm `A12 POST /users/me/phone/send-otp` và `A13 POST /users/me/phone/verify-otp` (Mailpit SMS OTP `sms.<phone>@revo.local`); bỏ `phone` khỏi `A11`; thêm `phoneVerified` chỉ trên `A04`/`A05`/`A10`/`A11`/`A13`; bắt buộc `hasVerifiedPhone()` trên `B07`/`B08`/`B11`/`C01`/`C05`/`C06`/`B13` và đăng nhập bằng SĐT.<br>- **Đợt 4:** Thêm 8 trường mô tả chi tiết bài đăng trên `B07`/`B08`/`B03`/`E10` (đã tinh gọn bỏ `hasOriginalBox` & `hasReceipt`, giữ `includedAccessories` nullable suy trạng thái có phụ kiện; và 3 trường gọn `conditionGrade`, `brand`, `allowNegotiation` trên `B02`/`B04`/`B05`), `B02` tìm `q` theo cả `brand`, `allowNegotiation = false` trả `422 NEGOTIATION_NOT_ALLOWED`, nhúng `joinedAt` + `reputation` vào `B03.seller`, nhúng `buyerReputation` + `estimatedPlatformFeeAmount` + `estimatedSellerPayoutAmount` vào `C03` và `C04` (seller).<br>- **Đợt 5 (+2 REST):** Mở rộng `ReturnStatus` lên 7 trạng thái (`PENDING_SELLER_RESPONSE` đầu enum), thêm `D01b POST /orders/{orderId}/returns/seller-response` (`AGREE`/`DISPUTE`), 6 trường mới trên `ReturnRequestResponse`, Cron 24h `ReturnSellerResponseExpirationJob` + lazy-escalate ở `D08`/`D09`; thêm `D06b POST /admin/orders/{orderId}/settle-cod` và cờ `canSettleCod` trên `D03`/`C09`.<br>- **Đợt 6:** Hạn thanh toán `720p` (12h cho `C05 ONLINE`), `15p` cho mua ngay `C01 ONLINE` đúng giá (auto-accept, giữ `PENDING` khác tới khi VNPay `00/00`), link VNPay `P01` tối đa `15p`; chặn `offeredPrice > listedPrice` (`422 OFFERED_PRICE_EXCEEDS_LISTED_PRICE`); khóa seller hủy `PENDING_PAYMENT` (`403 SELLER_CANNOT_CANCEL_PENDING_PAYMENT`); phòng thủ `canPay` trên `C08`/`C09`; gửi email thanh toán bất đồng bộ sau `afterCommit()`; bổ sung `BUYER_CANCEL_BEFORE_PICKUP` vào `buyerFaultCanceledCount` trên `A14`/`C03`/`C04`.<br>- **Đợt 7 (+1 REST):** Thêm `U01 GET /users/me/statistics` (`ALL`/`7D`/`30D`/`THIS_MONTH`); cập nhật đối chiếu 1:1 toàn bộ **178 mã `ErrorCode`** và **28 loại `NotificationType`**. |
+| **V1.2** | 23/12/2026 | **Đồng bộ trọn bộ 7 đợt nâng cấp V1.4 (+6 REST endpoint → 83 REST + 1 WS):**<br>- **Đợt 1:** `orders.delivered_recorded_at` bảo vệ cửa sổ 48h/72h; mở `B06 (RETURN_EVIDENCE)` và `D01` cho `USER RESTRICTED`; che `recipientPhone` (`09******78` / `+84******78`) và ẩn `deliveryAddressLine` phía người bán ở `C04`, `C09`.<br>- **Đợt 2:** Thêm `ContactLeakFilter` (`422 CONTACT_INFO_NOT_ALLOWED`) tại `F03`, `B07`, `B08`, `C01` (`note`).<br>- **Đợt 3 (+2 REST):** Thêm `A12 POST /users/me/phone/send-otp` và `A13 POST /users/me/phone/verify-otp` (Mailpit SMS OTP `sms.<phone>@revo.local`); bỏ `phone` khỏi `A11`; thêm `phoneVerified` chỉ trên `A04`/`A05`/`A10`/`A11`/`A13`; bắt buộc `hasVerifiedPhone()` trên `B07`/`B08`/`B11`/`C01`/`C05`/`C06`/`B13` và đăng nhập bằng SĐT.<br>- **Đợt 4:** Thêm 8 trường mô tả chi tiết bài đăng trên `B07`/`B08`/`B03`/`E10` (đã tinh gọn bỏ `hasOriginalBox` & `hasReceipt`, giữ `includedAccessories` nullable suy trạng thái có phụ kiện; và 3 trường gọn `conditionGrade`, `brand`, `allowNegotiation` trên `B02`/`B04`/`B05`), `B02` tìm `q` theo cả `brand`, `allowNegotiation = false` trả `422 NEGOTIATION_NOT_ALLOWED`, nhúng `joinedAt` + `reputation` vào `B03.seller`, nhúng `buyerReputation` + `estimatedPlatformFeeAmount` + `estimatedSellerPayoutAmount` vào `C03` và `C04` (seller).<br>- **Đợt 5 (+2 REST):** Mở rộng `ReturnStatus` lên 7 trạng thái (`PENDING_SELLER_RESPONSE` đầu enum), thêm `D01b POST /orders/{orderId}/returns/seller-response` (`AGREE`/`DISPUTE`), 6 trường mới trên `ReturnRequestResponse`, Cron 24h `ReturnSellerResponseExpirationJob` + lazy-escalate ở `D08`/`D09`; thêm `D06b POST /admin/orders/{orderId}/settle-cod` và cờ `canSettleCod` trên `D03`/`C09`.<br>- **Đợt 6:** Hạn thanh toán `720p` (12h cho `C05 ONLINE`), `15p` cho mua ngay `C01 ONLINE` đúng giá (auto-accept, giữ `PENDING` khác tới khi VNPay `00/00`), link VNPay `P01` tối đa `15p`; chặn `offeredPrice > listedPrice` (`422 OFFERED_PRICE_EXCEEDS_LISTED_PRICE`); khóa seller hủy `PENDING_PAYMENT` (`403 SELLER_CANNOT_CANCEL_PENDING_PAYMENT`); phòng thủ `canPay` trên `C08`/`C09`; gửi email thanh toán bất đồng bộ sau `afterCommit()`; bổ sung `BUYER_CANCEL_BEFORE_PICKUP` vào `buyerFaultCanceledCount` trên `A14`/`C03`/`C04`.<br>- **Đợt 7 (+2 REST):** Thêm `U01 GET /users/me/statistics` (`ALL`/`7D`/`30D`/`THIS_MONTH`) và `E13 GET /admin/users` (liệt kê/tìm kiếm người dùng phục vụ kiểm duyệt); cập nhật đối chiếu 1:1 toàn bộ **178 mã `ErrorCode`** và **28 loại `NotificationType`**. |
 
 ---
 
@@ -37,7 +37,7 @@
 | **Response lỗi chuẩn** | Mọi lỗi đều gắn header `X-Request-ID` và trả khung:<br>`{"error":{"code":"...","message":"...","details":[],"requestId":"..."}}` |
 | **Thứ tự khóa DB** | C01: `User[S] (min → max) → Listing[X]`; hủy/kiểm duyệt/hạn chế/VNPay: `Order → Listing`; trả hàng: `Order → ReturnRequest`; VNPay: `Order → PaymentTransaction`; Chat F03: `min(userId) → max(userId)`. |
 
-## 2. Danh mục đầy đủ API (82 REST Endpoint + 1 WebSocket)
+## 2. Danh mục đầy đủ API (83 REST Endpoint + 1 WebSocket)
 
 | Nhóm | Mã | Method | Đường dẫn (sau `/api/v1`) | Quyền |
 |---|---|---|---|---|
@@ -112,6 +112,7 @@
 | 05 | E10 | `GET` | `/admin/listings/{listingId}` | ADMIN ACTIVE |
 | 05 | E11 | `POST` | `/admin/listings/{listingId}/hide` | ADMIN ACTIVE |
 | 05 | E12 | `POST` | `/admin/listings/{listingId}/unhide` | ADMIN ACTIVE |
+| **05** | **E13** | **`GET`** | **`/admin/users`** | **ADMIN ACTIVE** |
 | 06 | F01 | `GET` | `/conversations` | USER (gồm `RESTRICTED`) |
 | 06 | F02 | `GET` | `/conversations/{conversationId}/messages` | Thành viên hội thoại (`USER`) |
 | 06 | F03 | `POST` | `/messages` | USER ACTIVE |
@@ -375,6 +376,59 @@
 ## Nhóm 05, 06, 07 — Báo cáo/Kiểm duyệt (`E01–E12`), Chat & Thông báo (`F01–F07`, `/ws/chat`), Danh mục & Thống kê ADMIN (`G01–G04`)
 
 - **E01–E12:** Giữ nguyên hợp đồng V1.1; `E10` bổ sung đủ 8 trường chi tiết bài đăng; `E05`/`E07`/`E11` gắn thêm email hoàn tiền sau commit nếu hủy đơn `ONLINE` đang `HELD`.
+- **E13 `GET /admin/users` (`200 OK`, `ADMIN ACTIVE`) *(Mới V1.2)*:**
+  - Query params:
+    - `q` (tùy chọn, ≤100 ký tự sau chuẩn hóa NFC; sai → `400 INVALID_FILTER`): tìm không phân biệt hoa thường trên `fullName`, `email`, `phone` (escape ký tự LIKE `%`, `_`, `!`) và khớp chính xác theo `id` nếu `q` là số nguyên dương.
+    - `status` (tùy chọn: `ALL` | `ACTIVE` | `RESTRICTED` | `PENDING_VERIFICATION`; sai → `400 INVALID_STATUS_FILTER`).
+    - `role` (tùy chọn: `ALL` | `USER` | `ADMIN`; sai → `400 INVALID_FILTER`).
+    - `emailVerified`, `phoneVerified`, `hasPendingReports` (tùy chọn: `true` | `false`; sai → `400 INVALID_FILTER`).
+    - `page` (mặc định `0`), `size` (mặc định `20`, tối đa `100`; sai hoặc tràn offset → `400 INVALID_PAGINATION`).
+  - Sắp xếp mới nhất trước (`createdAt DESC, id DESC`); nạp theo lô hạn chế đang hiệu lực, số lần hạn chế, thống kê báo cáo và tin đăng chống N+1; không trả `passwordHash`.
+  - Response `AdminUserPageResponse`:
+    ```json
+    {
+      "items": [
+        {
+          "id": 25,
+          "role": "USER",
+          "status": "RESTRICTED",
+          "fullName": "Nguyễn Văn B",
+          "email": "b@example.com",
+          "phone": "0912345678",
+          "emailVerified": true,
+          "phoneVerified": true,
+          "avatarUrl": null,
+          "province": "Thành phố Hồ Chí Minh",
+          "ward": "Phường Bến Thành",
+          "createdAt": "2026-12-13T07:00:00Z",
+          "updatedAt": "2026-12-23T08:00:00Z",
+          "activeRestriction": {
+            "restrictionId": 7,
+            "reportId": 14,
+            "reason": "Vi phạm quy định giao dịch",
+            "restrictedBy": 1,
+            "restrictedAt": "2026-12-23T08:00:00Z"
+          },
+          "moderation": {
+            "pendingUserReportsCount": 0,
+            "pendingReportsCount": 1,
+            "totalReportsAgainstCount": 3,
+            "totalRestrictionsCount": 2,
+            "totalListingsCount": 5,
+            "activeListingsCount": 2,
+            "adminHiddenListingsCount": 1
+          },
+          "canRestrict": false,
+          "canReleaseRestriction": true
+        }
+      ],
+      "page": 0,
+      "size": 20,
+      "totalElements": 1,
+      "hasNext": false
+    }
+    ```
+  - Mã lỗi: `400 INVALID_PAGINATION`, `400 INVALID_STATUS_FILTER`, `400 INVALID_FILTER`, `401 UNAUTHORIZED`, `403 FORBIDDEN`.
 - **F01–F04 & `/ws/chat`:** Giữ nguyên hợp đồng V1.1; `F03` chạy `ContactLeakFilter` fail-fast (`422 CONTACT_INFO_NOT_ALLOWED`) ngay sau kiểm tra `MESSAGE_EMPTY` để không tiêu thụ `clientMessageId` và `imageUploadTokens`.
 - **F05–F07 (`/notifications`):** Danh sách **`NotificationType` (`notifications.type` — 28 giá trị, đối chiếu 1:1 `Notification.java`)**:
   1. `PURCHASE_REQUEST_RECEIVED`

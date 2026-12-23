@@ -4,6 +4,8 @@ package com.revo.backend.auth.repository;
 import com.revo.backend.auth.entity.AccountRestriction;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
@@ -80,4 +82,28 @@ public interface AccountRestrictionRepository
     );
 
     Optional<AccountRestriction> findByReportId(Long reportId);
+
+    /**
+     * Nạp theo lô các bản ghi hạn chế đang hiệu lực của một trang người dùng (E13, chống N+1).
+     */
+    @Query("""
+        SELECT r
+        FROM AccountRestriction r
+        JOIN FETCH r.user
+        JOIN FETCH r.restrictedBy
+        WHERE r.user.id IN :userIds
+          AND r.releasedAt IS NULL
+        """)
+    List<AccountRestriction> findActiveByUserIds(@Param("userIds") Collection<Long> userIds);
+
+    /**
+     * Đếm tổng số lần bị hạn chế (cả lịch sử lẫn đang hiệu lực) theo lô cho E13.
+     */
+    @Query(value = """
+        SELECT user_id, COUNT(*)
+        FROM account_restrictions
+        WHERE user_id IN (:userIds)
+        GROUP BY user_id
+        """, nativeQuery = true)
+    List<Object[]> countTotalByUserIds(@Param("userIds") Collection<Long> userIds);
 }

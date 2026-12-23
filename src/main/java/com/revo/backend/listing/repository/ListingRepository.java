@@ -171,6 +171,23 @@ public interface ListingRepository
             @Param("listingId") Long listingId
     );
 
-
+    /**
+     * Thống kê số bài đăng chưa xóa mềm theo lô cho từng seller phục vụ ADMIN kiểm duyệt (E13, chống N+1).
+     * Cột trả về: [seller_id, total_listings, active_public_listings, admin_hidden_listings].
+     */
+    @Query(value = """
+    SELECT
+        seller_id,
+        COUNT(*),
+        COALESCE(SUM(CASE WHEN status = 'AVAILABLE' AND is_admin_hidden = 0 THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN is_admin_hidden = 1 THEN 1 ELSE 0 END), 0)
+    FROM product_listings
+    WHERE seller_id IN (:sellerIds)
+      AND is_deleted = 0
+    GROUP BY seller_id
+    """, nativeQuery = true)
+    List<Object[]> countModerationStatsBySellerIds(
+            @Param("sellerIds") Collection<Long> sellerIds
+    );
 
 }
