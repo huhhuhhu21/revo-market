@@ -5,7 +5,7 @@
 **Nền tảng:** Flutter Android · Spring Boot 4.1.2 (Java 25, Hibernate 7, Jackson 3 `tools.jackson.*`) · MySQL 8 (17 bảng, UTC) · Cloudflare R2 · VNPay Sandbox · DeepSeek AI (`deepseek-flash`) · Mailpit  
 **Base URL REST:** `/api/v1`  
 **WebSocket Endpoint:** `/ws/chat`  
-**Tổng số endpoint:** **83 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
+**Tổng số endpoint:** **84 REST Endpoint + 1 WebSocket (`/ws/chat`)**  
 **Swagger UI (Local):** `http://localhost:8080/swagger-ui/index.html` (bật/tắt qua `app.swagger.enabled`)
 
 ---
@@ -17,7 +17,7 @@
 | **V1.0** | 10/12/2026 | Bản đặc tả thống nhất 74 REST endpoint + 1 WebSocket `/ws/chat`. |
 | **V1.1** | 13/12/2026 | Thêm Nhóm L (`L01–L02`), ràng buộc 102 phường/xã TP.HCM, phí giao hàng & phí sàn theo bậc giá có trần, chỉ số uy tín công khai `A14`, doanh thu sàn `G04`, 169 mã `ErrorCode` (76 REST + 1 WS). |
 | **V1.1.1** | 15/12/2026 | Thêm `D04b POST /api/v1/admin/orders/{orderId}/pickup-failed` (`cancel_code = PICKUP_FAILED`, tổng 9 giá trị), nâng tổng lên 77 REST + 1 WS. |
-| **V1.2** | 23/12/2026 | **Đồng bộ trọn bộ 7 đợt nâng cấp V1.4 (+6 REST endpoint → 83 REST + 1 WS):**<br>- **Đợt 1:** `orders.delivered_recorded_at` bảo vệ cửa sổ 48h/72h; mở `B06 (RETURN_EVIDENCE)` và `D01` cho `USER RESTRICTED`; che `recipientPhone` (`09******78` / `+84******78`) và ẩn `deliveryAddressLine` phía người bán ở `C04`, `C09`.<br>- **Đợt 2:** Thêm `ContactLeakFilter` (`422 CONTACT_INFO_NOT_ALLOWED`) tại `F03`, `B07`, `B08`, `C01` (`note`).<br>- **Đợt 3 (+2 REST):** Thêm `A12 POST /users/me/phone/send-otp` và `A13 POST /users/me/phone/verify-otp` (Mailpit SMS OTP `sms.<phone>@revo.local`); bỏ `phone` khỏi `A11`; thêm `phoneVerified` chỉ trên `A04`/`A05`/`A10`/`A11`/`A13`; bắt buộc `hasVerifiedPhone()` trên `B07`/`B08`/`B11`/`C01`/`C05`/`C06`/`B13` và đăng nhập bằng SĐT.<br>- **Đợt 4:** Thêm 8 trường mô tả chi tiết bài đăng trên `B07`/`B08`/`B03`/`E10` (đã tinh gọn bỏ `hasOriginalBox` & `hasReceipt`, giữ `includedAccessories` nullable suy trạng thái có phụ kiện; và 3 trường gọn `conditionGrade`, `brand`, `allowNegotiation` trên `B02`/`B04`/`B05`), `B02` tìm `q` theo cả `brand`, `allowNegotiation = false` trả `422 NEGOTIATION_NOT_ALLOWED`, nhúng `joinedAt` + `reputation` vào `B03.seller`, nhúng `buyerReputation` + `estimatedPlatformFeeAmount` + `estimatedSellerPayoutAmount` vào `C03` và `C04` (seller).<br>- **Đợt 5 (+2 REST):** Mở rộng `ReturnStatus` lên 7 trạng thái (`PENDING_SELLER_RESPONSE` đầu enum), thêm `D01b POST /orders/{orderId}/returns/seller-response` (`AGREE`/`DISPUTE`), 6 trường mới trên `ReturnRequestResponse`, Cron 24h `ReturnSellerResponseExpirationJob` + lazy-escalate ở `D08`/`D09`; thêm `D06b POST /admin/orders/{orderId}/settle-cod` và cờ `canSettleCod` trên `D03`/`C09`.<br>- **Đợt 6:** Hạn thanh toán `720p` (12h cho `C05 ONLINE`), `15p` cho mua ngay `C01 ONLINE` đúng giá (auto-accept, giữ `PENDING` khác tới khi VNPay `00/00`), link VNPay `P01` tối đa `15p`; chặn `offeredPrice > listedPrice` (`422 OFFERED_PRICE_EXCEEDS_LISTED_PRICE`); khóa seller hủy `PENDING_PAYMENT` (`403 SELLER_CANNOT_CANCEL_PENDING_PAYMENT`); phòng thủ `canPay` trên `C08`/`C09`; gửi email thanh toán bất đồng bộ sau `afterCommit()`; bổ sung `BUYER_CANCEL_BEFORE_PICKUP` vào `buyerFaultCanceledCount` trên `A14`/`C03`/`C04`.<br>- **Đợt 7 (+2 REST):** Thêm `U01 GET /users/me/statistics` (`ALL`/`7D`/`30D`/`THIS_MONTH`) và `E13 GET /admin/users` (liệt kê/tìm kiếm người dùng phục vụ kiểm duyệt); cập nhật đối chiếu 1:1 toàn bộ **178 mã `ErrorCode`** và **28 loại `NotificationType`**. |
+| **V1.2.1** | 23/12/2026 | **Bổ sung Video (<30 giây, tối đa 30 MB) cho 3 luồng & Sửa lỗi đồng nhất (+1 REST → 84 REST + 1 WS, 181 mã `ErrorCode`):**<br>- **Media Video (`B06b POST /api/v1/media/videos`):** Hỗ trợ MP4/MOV/WebM kiểm tra magic bytes & thời lượng `< 30s` thuần Java (không dùng FFmpeg/JAVE), streaming ra file tạm (tối đa 30 MB), timeout R2 riêng 30s/60s, Presigned GET URL 30 phút. Chỉ hỗ trợ 3 `purpose`: `LISTING_VIDEO` (`USER ACTIVE`), `RETURN_EVIDENCE_VIDEO` & `REPORT_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`). **Chat (`F01–F03`) không cho phép gửi video** (`CHAT_VIDEO` bị từ chối `400 VALIDATION_ERROR`).<br>- **Tích hợp 3 luồng:** Bài đăng (`B07`/`B08`/`B03`/`E10`: `videoUploadToken`/`videoUrl`, dọn video cũ best-effort sau commit); Trả hàng & Phản biện (`D01` nhận ≥1 ảnh hoặc 1 video, `D01b AGREE` cấm video, `D01b DISPUTE` tùy chọn 0–1 video, `D02`/`D07` trả `evidenceVideoUrl`/`sellerEvidenceVideoUrl`); Báo cáo/Khiếu nại (`E01–E04`: `evidenceVideoUploadToken`/`evidenceVideoUrl`, `USER_REPORT` chấp nhận chỉ video).<br>- **Sửa lỗi đồng nhất:** `C10` (`IN_TRANSIT`) chỉ coi là idempotent retry khi `actor_type == "BUYER"`; `E01` gộp kiểm tra trùng và đẩy xác thực R2 sau kiểm tra nghiệp vụ DB; `B08`/`B09` kiểm tra chặt `listingId` (`[0-9]+`); `B13` hạ `listedPrice`/`itemCondition` sai định dạng từ AI về `null` kèm `warnings` thay vì `503`; `GlobalExceptionHandler` ánh xạ lỗi multipart trên `/api/v1/media/videos` về `VIDEO_TOO_LARGE` (`413`) và `INVALID_VIDEO` (`400`); thêm `VIDEO_TOO_LONG` (`422`). |
 
 ---
 
@@ -37,7 +37,7 @@
 | **Response lỗi chuẩn** | Mọi lỗi đều gắn header `X-Request-ID` và trả khung:<br>`{"error":{"code":"...","message":"...","details":[],"requestId":"..."}}` |
 | **Thứ tự khóa DB** | C01: `User[S] (min → max) → Listing[X]`; hủy/kiểm duyệt/hạn chế/VNPay: `Order → Listing`; trả hàng: `Order → ReturnRequest`; VNPay: `Order → PaymentTransaction`; Chat F03: `min(userId) → max(userId)`. |
 
-## 2. Danh mục đầy đủ API (83 REST Endpoint + 1 WebSocket)
+## 2. Danh mục đầy đủ API (84 REST Endpoint + 1 WebSocket)
 
 | Nhóm | Mã | Method | Đường dẫn (sau `/api/v1`) | Quyền |
 |---|---|---|---|---|
@@ -62,6 +62,7 @@
 | 02 | B04 | `GET` | `/users/me/listings` | USER |
 | 02 | B05 | `GET` | `/users/{userId}/listings` | PUBLIC |
 | 02 | B06 | `POST` | `/media/images` | USER theo `purpose` |
+| **02** | **B06b** | **`POST`** | **`/media/videos`** | **USER theo `purpose` (không gồm Chat)** |
 | 02 | B07 | `POST` | `/listings` | USER ACTIVE (`phoneVerified`) |
 | 02 | B08 | `PATCH` | `/listings/{listingId}` | Chủ bài ACTIVE (`phoneVerified`) |
 | 02 | B09 | `DELETE` | `/listings/{listingId}` | Chủ bài ACTIVE |
@@ -270,6 +271,7 @@
     "ward": "Phường Bến Thành",
     "status": "AVAILABLE",
     "images": [{ "id": 101, "url": "https://...", "sortOrder": 1 }],
+    "videoUrl": "https://...",
     "createdAt": "2026-12-13T07:10:00Z",
     "updatedAt": "2026-12-23T07:10:00Z"
   }
@@ -280,11 +282,16 @@
 - **B06 `POST /media/images` (`201 Created`):**
   - `LISTING_IMAGE`, `CHAT_MESSAGE`: chỉ `USER ACTIVE`.
   - `REPORT_EVIDENCE`, **`RETURN_EVIDENCE`**: cho phép cả `USER ACTIVE` và **`USER RESTRICTED`**.
-- **B07 `POST /listings` (`201 Created`, yêu cầu `hasVerifiedPhone()`):** `CreateListingRequest` bổ sung 8 trường: `conditionGrade` (`@NotNull`), `brand` (≤80), `warrantyType` (mặc định `NONE`), `warrantyUntil` (`LocalDate`), `includedAccessories` (`String`, ≤500, nullable; `null` tương ứng không có phụ kiện đi kèm), `hasDefects` (`@NotNull`), `knownDefects` (≤500), `allowNegotiation` (`true`). Kiểm tra tương thích `itemCondition ↔ conditionGrade`, `warrantyType ↔ warrantyUntil`, `hasDefects ↔ knownDefects` (`400 VALIDATION_ERROR`) và chạy `ContactLeakFilter` trên `title`, `description`, `brand`, `includedAccessories`, `knownDefects` (`422 CONTACT_INFO_NOT_ALLOWED`) trước khi promote ảnh R2.
-- **B08 `PATCH /listings/{listingId}` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Whitelist bổ sung 8 trường mới; hỗ trợ gửi `null` hoặc `""` để xóa sạch về `null` (`brand`, `warrantyUntil`, `includedAccessories`, `knownDefects`); tự xóa `knownDefects` khi `hasDefects → false` và `warrantyUntil` khi `warrantyType → NONE`; chạy `ContactLeakFilter` trước khi promote ảnh R2.
-- **B09–B11 (`/delete`, `/hide`, `/restore`):** Giữ nguyên V1.1 (`B11` yêu cầu `hasVerifiedPhone()`).
+- **B06b `POST /media/videos` (`201 Created`, `multipart/form-data`) *(Mới V1.2.1)*:**
+  - Tham số: `file` (bắt buộc) và `purpose` (mặc định `LISTING_VIDEO`).
+  - Hỗ trợ đúng **3 giá trị `purpose`**: `LISTING_VIDEO` (chỉ `USER ACTIVE`), `RETURN_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`), `REPORT_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`). **Chat không hỗ trợ gửi video** (gửi `CHAT_VIDEO` trả `400 VALIDATION_ERROR`).
+  - Ràng buộc kỹ thuật: tối đa **30 MB** (`app.media.video.max-bytes=31457280`), thời lượng bắt buộc **`< 30 giây`** (`app.media.video.max-duration-seconds=30`), kiểm tra magic bytes & thời lượng MP4 (`video/mp4`), MOV (`video/quicktime`), WebM (`video/webm`) bằng Java thuần; trả `MediaUploadResponse` kèm `previewUrl` (Presigned URL 30 phút).
+  - Mã lỗi: `400 VALIDATION_ERROR`, `400 INVALID_VIDEO`, `403 FORBIDDEN` (ADMIN), `403 ACCOUNT_NOT_VERIFIED`, `403 ACCOUNT_RESTRICTED`, `413 VIDEO_TOO_LARGE`, `422 VIDEO_TOO_LONG`, `503 MEDIA_STORAGE_UNAVAILABLE`.
+- **B07 `POST /listings` (`201 Created`, yêu cầu `hasVerifiedPhone()`):** `CreateListingRequest` bổ sung 8 trường: `conditionGrade` (`@NotNull`), `brand` (≤80), `warrantyType` (mặc định `NONE`), `warrantyUntil` (`LocalDate`), `includedAccessories` (`String`, ≤500, nullable; `null` tương ứng không có phụ kiện đi kèm), `hasDefects` (`@NotNull`), `knownDefects` (≤500), `allowNegotiation` (`true`), và trường tùy chọn **`videoUploadToken`** (`LISTING_VIDEO`). Kiểm tra tương thích `itemCondition ↔ conditionGrade`, `warrantyType ↔ warrantyUntil`, `hasDefects ↔ knownDefects` (`400 VALIDATION_ERROR`) và chạy `ContactLeakFilter` trên `title`, `description`, `brand`, `includedAccessories`, `knownDefects` (`422 CONTACT_INFO_NOT_ALLOWED`) trước khi promote ảnh/video R2.
+- **B08 `PATCH /listings/{listingId}` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Whitelist bổ sung 8 trường mới và **`videoUploadToken`** (bỏ qua giữ nguyên video cũ; gửi `null` hoặc `""` để gỡ video; gửi token hợp lệ để thay video mới và dọn video cũ best-effort sau `afterCommit()`); kiểm tra chặt `listingId` theo `[0-9]+`; hỗ trợ gửi `null` hoặc `""` để xóa sạch về `null` (`brand`, `warrantyUntil`, `includedAccessories`, `knownDefects`); tự xóa `knownDefects` khi `hasDefects → false` và `warrantyUntil` khi `warrantyType → NONE`; chạy `ContactLeakFilter` trước khi promote ảnh/video R2.
+- **B09–B11 (`/delete`, `/hide`, `/restore`):** Giữ nguyên V1.1 (`B09` kiểm tra chặt `listingId` theo `[0-9]+`; `B11` yêu cầu `hasVerifiedPhone()`).
 - **B12 `POST /listings/{listingId}/mark-sold` (`200 OK`):** Đóng tin khi sản phẩm không còn sẵn có (tặng/nhượng/bán kênh cá nhân khác trước khi phát sinh đơn trên Revo); khóa nếu có đơn đang xử lý (`409 ACTIVE_ORDER_EXISTS`), kết thúc yêu cầu `PENDING` còn hạn về `ENDED`, không cộng `completedSalesCount` trên `A14`.
-- **B13 `POST /ai/listing-suggestions` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Giữ nguyên hợp đồng V1.1.
+- **B13 `POST /ai/listing-suggestions` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Không gửi video lên DeepSeek; nếu AI trả về `listedPrice` không phải số nguyên dương/vượt `100_000_000_000` hoặc `itemCondition` không phải `NEW`/`USED`, hệ thống hạ trường lỗi về `null` và ghi nhận cảnh báo trong `warnings` thay vì trả `503 AI_UNAVAILABLE`.
 
 ---
 
@@ -302,9 +309,9 @@
 - **C04 `GET /purchase-requests/{requestId}` (`200 OK`):**
   - **Góc nhìn `SELLER`:** `deliveryContact.recipientPhone` được che (`09******78` / `+84******78`), `deliveryContact.deliveryAddressLine = null`; bổ sung `buyerReputation`, `estimatedPlatformFeeAmount`, `estimatedSellerPayoutAmount` (`@JsonInclude(NON_NULL)`).
   - **Góc nhìn `BUYER`:** Giữ nguyên toàn bộ `deliveryContact`; lược bỏ 3 trường uy tín/dự tính phí sàn khỏi JSON.
-- **C05 `POST /purchase-requests/{requestId}/accept` (`201 Created` / `200 OK` retry, yêu cầu `hasVerifiedPhone()`):**
+- **C05 `POST /purchase-requests/{requestId}/accept` (`201 Created` / `200 OK` retry, yêu cầu `hasVerifiedPhone()`, thiếu trả `409 PARTICIPANT_NOT_ELIGIBLE`):**
   - Với đơn `ONLINE`: tạo `PENDING_PAYMENT` với `paymentExpiresAt = createdAt + 12 giờ (720 phút)`, từ chối ngay các yêu cầu `PENDING` khác trên bài, và đặt lịch gửi email chờ thanh toán sau commit cho cả buyer lẫn seller.
-- **C06–C07 (`/reject`, `/withdraw`):** Giữ nguyên V1.1 (`C06` yêu cầu `hasVerifiedPhone()`).
+- **C06–C07 (`/reject`, `/withdraw`):** Giữ nguyên V1.1 (`C06` yêu cầu `hasVerifiedPhone()`, thiếu trả `409 PARTICIPANT_NOT_ELIGIBLE`).
 - **C08 `GET /orders` (`200 OK`, chỉ `USER`):** `canPay` bổ sung phòng thủ `!listing.isAdminHidden() && buyer ACTIVE && seller ACTIVE`; `canCancel` khi `PENDING_PAYMENT` chỉ `true` cho `BUYER`.
 - **C09 `GET /orders/{orderId}` (`200 OK`):**
   - **Góc nhìn `SELLER`:** `deliveryContact.recipientPhone` được che (`09******78` / `+84******78`) và `deliveryContact.deliveryAddressLine = null` (`BUYER` và `ADMIN` xem đầy đủ).
@@ -314,6 +321,7 @@
 - **C10 `POST /orders/{orderId}/cancel` (`200 OK` / `202 Accepted`):**
   - Chặn người bán hủy đơn đang `PENDING_PAYMENT` → `403 SELLER_CANNOT_CANCEL_PENDING_PAYMENT`.
   - Khi hủy đơn `ONLINE` đã `HELD` (`PENDING_PICKUP`), hoàn `REFUNDED`, ghi `COD_REFUNDED`, thông báo trong app và đặt lịch gửi email hoàn tiền sau commit cho buyer.
+  - Nhánh `IN_TRANSIT`: chỉ coi là idempotent retry khi `CANCEL_REQUESTED` gần nhất có `actor_type == "BUYER"` và trùng lý do; nếu `ADMIN`/`SYSTEM` đã tạo `CANCEL_REQUESTED` thì trả `409 CANCELLATION_ALREADY_PENDING`.
 - **C11 `POST /orders/{orderId}/confirm-completion` (`200 OK`):** Chặn `409 ORDER_HAS_ACTIVE_RETURN` nếu đơn có yêu cầu trả hàng đang mở (bao gồm cả `PENDING_SELLER_RESPONSE`).
 - **P01 `POST /orders/{orderId}/payments/create` (`200 OK`):** Tuổi thọ từng link VNPay được giới hạn `txExpiresAtUtc = min(order.paymentExpiresAt, now + 15 phút)` (trả trong `CreatePaymentResponse.expiresAt`, lưu vào `payment_transactions.expires_at` và dùng cho `vnp_ExpireDate`).
 - **P02 `GET /payments/vnpay-ipn` & P03 `GET /payments/vnpay-return` (`200 OK`, `PUBLIC`):**
@@ -326,6 +334,7 @@
 
 - **D01 `POST /orders/{orderId}/returns` (`201 Created` / `200 OK` retry):**
   - Mở cho cả `USER RESTRICTED` đã xác minh email; cửa sổ 48h tính từ `order.getReturnWindowBaseTime()`.
+  - Bằng chứng: `evidenceImages` (`0–5` ảnh `RETURN_EVIDENCE`, tùy chọn/nullable) và `evidenceVideoUploadToken` (`0–1` video `RETURN_EVIDENCE_VIDEO`, tùy chọn); yêu cầu có **ít nhất 1 ảnh HOẶC 1 video** (thiếu cả hai trả `422 INVALID_RETURN_EVIDENCE`). Kiểm tra idempotency đối chiếu cả `evidenceVideoUrl`.
   - Khởi tạo ở trạng thái **`PENDING_SELLER_RESPONSE`** với `sellerResponseDeadline = createdAt + 24 giờ`; chỉ thông báo người bán (`RETURN_REQUEST_RECEIVED`), chưa thông báo ADMIN.
 - **D01b `POST /orders/{orderId}/returns/seller-response` (`200 OK`, `Seller ACTIVE` & `RESTRICTED`) *(Mới V1.2)*:**
   - Request body `SellerReturnResponseRequest`:
@@ -333,15 +342,16 @@
     {
       "action": "DISPUTE",
       "response": "Sản phẩm đã được quay video đóng gói nguyên vẹn trước khi giao.",
-      "evidenceImages": [{ "uploadToken": "<token>" }]
+      "evidenceImages": [{ "uploadToken": "<token>" }],
+      "evidenceVideoUploadToken": "<videoToken>"
     }
     ```
-    - `action`: `"AGREE"` (không được gửi `evidenceImages`, `response` tùy chọn) hoặc `"DISPUTE"` (bắt buộc `response` 1–2.000 ký tự, `evidenceImages` tùy chọn 0–5 ảnh `RETURN_EVIDENCE`); giá trị khác → `422 INVALID_SELLER_RETURN_ACTION`.
-  - Nghiệp vụ: khóa **`Order → ReturnRequest`**, idempotent khi gửi lại đúng payload; `AGREE` chuyển thẳng `AWAITING_HANDOVER` (`processedBy = null`, `returnDeadline = now + 48h`, sự kiện `RETURN_SELLER_AGREED`, thông báo buyer); `DISPUTE` chuyển `PENDING` (sự kiện `RETURN_SELLER_DISPUTED`, thông báo buyer & mọi ADMIN ACTIVE).
-  - Mã lỗi: `400 INVALID_ORDER_ID`, `400 VALIDATION_ERROR`, `403 FORBIDDEN` (buyer/ADMIN), `403 ACCOUNT_NOT_VERIFIED`, `404 ORDER_NOT_FOUND` (người ngoài), `404 RETURN_REQUEST_NOT_FOUND`, `409 RETURN_SELLER_RESPONSE_CLOSED`, `409 ORDER_NOT_ELIGIBLE_FOR_RETURN`, `422 INVALID_SELLER_RETURN_ACTION`, `422 INVALID_RETURN_EVIDENCE`.
-- **D02 `GET /orders/{orderId}/returns` (`200 OK`):** Trả `{ "returnRequest": ReturnRequestResponse | null }`. `ReturnRequestResponse` bổ sung 6 trường: `sellerResponseAction`, `sellerResponse`, `sellerEvidenceImages` (mảng Presigned URL đã lọc `null`, trả `[]` nếu chưa có), `sellerRespondedAt`, `sellerResponseDeadline`, `canSellerRespond`.
+    - `action`: `"AGREE"` (không được gửi `evidenceImages` hoặc `evidenceVideoUploadToken`, `response` tùy chọn) hoặc `"DISPUTE"` (bắt buộc `response` 1–2.000 ký tự, `evidenceImages` tùy chọn 0–5 ảnh `RETURN_EVIDENCE`, `evidenceVideoUploadToken` tùy chọn 0–1 video `RETURN_EVIDENCE_VIDEO`); giá trị khác → `422 INVALID_SELLER_RETURN_ACTION`.
+  - Nghiệp vụ: khóa **`Order → ReturnRequest`**, idempotent khi gửi lại đúng payload (đối chiếu cả `sellerEvidenceVideoUrl`); `AGREE` chuyển thẳng `AWAITING_HANDOVER` (`processedBy = null`, `returnDeadline = now + 48h`, sự kiện `RETURN_SELLER_AGREED`, thông báo buyer); `DISPUTE` chuyển `PENDING` (sự kiện `RETURN_SELLER_DISPUTED`, thông báo buyer & mọi ADMIN ACTIVE).
+  - Mã lỗi: `400 INVALID_ORDER_ID`, `400 VALIDATION_ERROR`, `403 FORBIDDEN` (buyer của đơn), `403 ACCOUNT_NOT_VERIFIED`, `404 ORDER_NOT_FOUND` (người ngoài đơn kể cả ADMIN), `404 RETURN_REQUEST_NOT_FOUND`, `409 RETURN_SELLER_RESPONSE_CLOSED`, `409 ORDER_NOT_ELIGIBLE_FOR_RETURN`, `422 INVALID_SELLER_RETURN_ACTION`, `422 INVALID_RETURN_EVIDENCE`.
+- **D02 `GET /orders/{orderId}/returns` (`200 OK`):** Trả `{ "returnRequest": ReturnRequestResponse | null }`. `ReturnRequestResponse` bổ sung `evidenceVideoUrl`, `sellerEvidenceVideoUrl` (Presigned URL 30 phút hoặc `null`) cùng 6 trường phản biện: `sellerResponseAction`, `sellerResponse`, `sellerEvidenceImages`, `sellerRespondedAt`, `sellerResponseDeadline`, `canSellerRespond`.
 - **D03 `GET /admin/orders` (`200 OK`):** `AdminOrderItem` bổ sung cờ **`canSettleCod`** (sau `hasCancellationPending`): `status == COMPLETED && codStatus == HELD && !activeReturn`.
-- **D04 / D04b / D05 / D05b / D06:** Giữ nguyên hợp đồng V1.1.1; `D05` ghi `delivered_recorded_at = recordedAt`; `D04b` và `D06` gửi thêm email hoàn tiền sau commit nếu hoàn đơn `ONLINE` đã `HELD`.
+- **D04 / D04b / D05 / D05b / D06:** Giữ nguyên hợp đồng V1.1.1; `D04b POST /admin/orders/{orderId}/pickup-failed` nhận `{ actualAt, reason }` (`1–2000` ký tự), hủy đơn `PENDING_PICKUP` với `cancelCode = PICKUP_FAILED`, mở lại bài `AVAILABLE`, tính lỗi người bán trên `A14`/`B03`, gửi thông báo `ORDER_PICKUP_FAILED`, và nếu là đơn `ONLINE` đang `HELD` thì hoàn `REFUNDED` + nối `COD_REFUNDED` + thông báo `COD_REFUNDED` + gửi email hoàn tiền sau commit; `D05` ghi `delivered_recorded_at = recordedAt`; `D06` gửi thêm email hoàn tiền sau commit nếu hoàn đơn `ONLINE` đã `HELD`.
 - **D06b `POST /admin/orders/{orderId}/settle-cod` (`200 OK`, `ADMIN ACTIVE`) *(Mới V1.2)*:**
   - Body tùy chọn `AdminSettleCodRequest`: `{ "note": "Quyết toán sớm theo đối soát" }` (≤500 ký tự; có thể bỏ trống body).
   - Chỉ áp dụng cho đơn `COMPLETED` + `HELD` không có trả hàng đang mở (chấp nhận không có return hoặc return đã `REJECTED`/`HANDOVER_EXPIRED`), bỏ qua ngưỡng chờ 72h; kiểm tra bất biến kế toán; idempotent `200 OK`; nối `COD_SETTLED` (`actor_type = 'ADMIN'`); gửi thông báo `COD_SETTLED` cho seller.
@@ -375,7 +385,7 @@
 
 ## Nhóm 05, 06, 07 — Báo cáo/Kiểm duyệt (`E01–E12`), Chat & Thông báo (`F01–F07`, `/ws/chat`), Danh mục & Thống kê ADMIN (`G01–G04`)
 
-- **E01–E12:** Giữ nguyên hợp đồng V1.1; `E10` bổ sung đủ 8 trường chi tiết bài đăng; `E05`/`E07`/`E11` gắn thêm email hoàn tiền sau commit nếu hủy đơn `ONLINE` đang `HELD`.
+- **E01–E12:** `E01` (`CreateReportRequest`) bổ sung trường tùy chọn **`evidenceVideoUploadToken`** (`REPORT_EVIDENCE_VIDEO`); với `USER_REPORT` chỉ ném `422 REPORT_EVIDENCE_REQUIRED` khi trống cả `content`, `evidenceUploadTokens` và `evidenceVideoUploadToken`; với `ORDER_COMPLAINT` vẫn bắt buộc `content`, tùy chọn `0–5` ảnh và `0–1` video; `E01–E04` (`ReportResponse`) trả thêm **`evidenceVideoUrl`** (Presigned URL 30 phút hoặc `null`); `E10` bổ sung đủ 8 trường chi tiết bài đăng và **`videoUrl`**; `E05`/`E07`/`E11` gắn thêm email hoàn tiền sau commit nếu hủy đơn `ONLINE` đang `HELD`.
 - **E13 `GET /admin/users` (`200 OK`, `ADMIN ACTIVE`) *(Mới V1.2)*:**
   - Query params:
     - `q` (tùy chọn, ≤100 ký tự sau chuẩn hóa NFC; sai → `400 INVALID_FILTER`): tìm không phân biệt hoa thường trên `fullName`, `email`, `phone` (escape ký tự LIKE `%`, `_`, `!`) và khớp chính xác theo `id` nếu `q` là số nguyên dương.
@@ -429,7 +439,7 @@
     }
     ```
   - Mã lỗi: `400 INVALID_PAGINATION`, `400 INVALID_STATUS_FILTER`, `400 INVALID_FILTER`, `401 UNAUTHORIZED`, `403 FORBIDDEN`.
-- **F01–F04 & `/ws/chat`:** Giữ nguyên hợp đồng V1.1; `F03` chạy `ContactLeakFilter` fail-fast (`422 CONTACT_INFO_NOT_ALLOWED`) ngay sau kiểm tra `MESSAGE_EMPTY` để không tiêu thụ `clientMessageId` và `imageUploadTokens`.
+- **F01–F04 & `/ws/chat`:** Giữ nguyên hợp đồng V1.1 (Chat chỉ hỗ trợ văn bản, ảnh và thẻ sản phẩm — **không hỗ trợ gửi video**); `F03` chạy `ContactLeakFilter` fail-fast (`422 CONTACT_INFO_NOT_ALLOWED`) ngay sau kiểm tra `MESSAGE_EMPTY` để không tiêu thụ `clientMessageId` và `imageUploadTokens`.
 - **F05–F07 (`/notifications`):** Danh sách **`NotificationType` (`notifications.type` — 28 giá trị, đối chiếu 1:1 `Notification.java`)**:
   1. `PURCHASE_REQUEST_RECEIVED`
   2. `PURCHASE_REQUEST_UPDATED`
@@ -463,7 +473,7 @@
 
 ---
 
-# PHẦN III — BẢNG MÃ LỖI `ErrorCode` ĐỐI CHIẾU 1:1 (178 MÃ)
+# PHẦN III — BẢNG MÃ LỖI `ErrorCode` ĐỐI CHIẾU 1:1 (181 MÃ)
 
 Mọi mã lỗi dưới đây khớp chính xác 1:1 theo đúng thứ tự khai báo trong enum `com.revo.backend.common.exception.ErrorCode`:
 
@@ -647,3 +657,6 @@ Mọi mã lỗi dưới đây khớp chính xác 1:1 theo đúng thứ tự khai
 | 176 | `RESOURCE_NOT_FOUND` | 404 | Không tìm thấy đường dẫn hoặc tài nguyên yêu cầu. |
 | 177 | `DATA_CONFLICT` | 409 | Dữ liệu bị xung đột hoặc vi phạm ràng buộc hệ thống. |
 | 178 | `INTERNAL_SERVER_ERROR` | 500 | Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau. |
+| 179 | `INVALID_VIDEO` | 400 | Video không hợp lệ hoặc định dạng không được hỗ trợ. |
+| 180 | `VIDEO_TOO_LARGE` | 413 | Video vượt quá dung lượng cho phép. |
+| 181 | `VIDEO_TOO_LONG` | 422 | Video vượt quá thời lượng cho phép (phải dưới 30 giây). |

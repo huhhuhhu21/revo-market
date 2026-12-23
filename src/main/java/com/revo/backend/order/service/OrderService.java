@@ -864,9 +864,17 @@ public class OrderService {
             if (!previous.isEmpty()) {
                 Object[] event = previous.get(0);
 
-                String previousReason = (String) event[1];
+                String previousReason = event[1] == null
+                        ? null
+                        : event[1].toString();
+                String previousActorType = event.length > 2 && event[2] != null
+                        ? event[2].toString()
+                        : null;
 
-                if (!Objects.equals(reason, previousReason)) {
+                // Chỉ coi là idempotent retry khi chính BUYER đã gửi cùng lý do trước đó;
+                // nếu ADMIN (giao thất bại) hoặc SYSTEM tạo CANCEL_REQUESTED thì ném 409.
+                if (!"BUYER".equals(previousActorType)
+                        || !Objects.equals(reason, previousReason)) {
                     throw new BusinessException(
                             ErrorCode.CANCELLATION_ALREADY_PENDING
                     );

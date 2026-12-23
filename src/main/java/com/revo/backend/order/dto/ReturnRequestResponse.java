@@ -14,6 +14,7 @@ public record ReturnRequestResponse(
 
         String reason,
         List<String> evidenceImages,
+        String evidenceVideoUrl,
         ReturnStatus status,
 
         OffsetDateTime createdAt,
@@ -28,6 +29,7 @@ public record ReturnRequestResponse(
         SellerReturnAction sellerResponseAction,
         String sellerResponse,
         List<String> sellerEvidenceImages,
+        String sellerEvidenceVideoUrl,
         OffsetDateTime sellerRespondedAt,
         OffsetDateTime sellerResponseDeadline,
 

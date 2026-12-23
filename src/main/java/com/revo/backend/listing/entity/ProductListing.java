@@ -62,6 +62,9 @@ public class ProductListing {
     @Column(name = "allow_negotiation", nullable = false)
     private boolean allowNegotiation = true;
 
+    @Column(name = "video_url", length = 2048)
+    private String videoUrl;
+
     @Column(name = "province", nullable = false, length = 100)
     private String province;
 
@@ -114,6 +117,7 @@ public class ProductListing {
     public boolean isHasDefects() { return hasDefects; }
     public String getKnownDefects() { return knownDefects; }
     public boolean isAllowNegotiation() { return allowNegotiation; }
+    public String getVideoUrl() { return videoUrl; }
     public String getProvince() { return province; }
     public String getWard() { return ward; }
     public ListingStatus getStatus() { return status; }
@@ -243,6 +247,10 @@ public class ProductListing {
         if (ward != null) {
             this.ward = ward;
         }
+    }
+
+    public void updateVideoUrl(String videoUrl) {
+        this.videoUrl = videoUrl;
     }
 
     public void softDelete() {

@@ -17,11 +17,19 @@ public record CreateReturnRequest(
         @Size(max = 2000)
         String reason,
 
-        @NotNull
-        @Size(min = 1, max = 5)
-        List<@NotNull @Valid EvidenceImage> evidenceImages
+        @Size(max = 5)
+        List<@NotNull @Valid EvidenceImage> evidenceImages,
+
+        String evidenceVideoUploadToken
 
 ) {
+    public CreateReturnRequest(
+            String reason,
+            List<EvidenceImage> evidenceImages
+    ) {
+        this(reason, evidenceImages, null);
+    }
+
     public record EvidenceImage(
             @NotBlank String uploadToken
     ) {}

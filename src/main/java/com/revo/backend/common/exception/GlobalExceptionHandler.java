@@ -142,11 +142,14 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ApiErrorResponse> handleImageTooLarge(
+    public ResponseEntity<ApiErrorResponse> handleMaxUploadSizeExceeded(
             MaxUploadSizeExceededException ex,
             HttpServletRequest request
     ) {
-        return buildErrorResponse(ErrorCode.IMAGE_TOO_LARGE, List.of(), request);
+        ErrorCode errorCode = isVideoUploadRequest(request)
+                ? ErrorCode.VIDEO_TOO_LARGE
+                : ErrorCode.IMAGE_TOO_LARGE;
+        return buildErrorResponse(errorCode, List.of(), request);
     }
 
     @ExceptionHandler(MissingServletRequestPartException.class)
@@ -154,7 +157,10 @@ public class GlobalExceptionHandler {
             MissingServletRequestPartException ex,
             HttpServletRequest request
     ) {
-        return buildErrorResponse(ErrorCode.INVALID_IMAGE, List.of(), request);
+        ErrorCode errorCode = isVideoUploadRequest(request)
+                ? ErrorCode.INVALID_VIDEO
+                : ErrorCode.INVALID_IMAGE;
+        return buildErrorResponse(errorCode, List.of(), request);
     }
 
     @ExceptionHandler(MultipartException.class)
@@ -162,7 +168,18 @@ public class GlobalExceptionHandler {
             MultipartException ex,
             HttpServletRequest request
     ) {
-        return buildErrorResponse(ErrorCode.INVALID_IMAGE, List.of(), request);
+        ErrorCode errorCode = isVideoUploadRequest(request)
+                ? ErrorCode.INVALID_VIDEO
+                : ErrorCode.INVALID_IMAGE;
+        return buildErrorResponse(errorCode, List.of(), request);
+    }
+
+    private static boolean isVideoUploadRequest(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        return uri != null && uri.endsWith("/api/v1/media/videos");
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

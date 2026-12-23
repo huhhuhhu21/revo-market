@@ -15,6 +15,7 @@ public record ReportResponse(
         Long orderId,
         String content,
         List<String> evidenceImages,
+        String evidenceVideoUrl,
         ReportResolutionAction resolutionAction,
         String resolutionReason,
         Long resolvedBy,

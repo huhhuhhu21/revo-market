@@ -103,8 +103,7 @@ public class ReturnRequestService {
         Long orderId = parseOrderId(rawOrderId);
 
         if (request == null
-                || request.reason() == null
-                || request.evidenceImages() == null) {
+                || request.reason() == null) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
             );
@@ -115,6 +114,16 @@ public class ReturnRequestService {
         if (reason.isEmpty() || reason.length() > 2000) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR
+            );
+        }
+
+        List<CreateReturnRequest.EvidenceImage> rawImages =
+                request.evidenceImages() == null ? List.of() : request.evidenceImages();
+        String rawVideoToken = trimToNull(request.evidenceVideoUploadToken());
+        // Phải có ít nhất 1 ảnh HOẶC 1 video bằng chứng; tối đa 5 ảnh.
+        if (rawImages.size() > 5 || (rawImages.isEmpty() && rawVideoToken == null)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_RETURN_EVIDENCE
             );
         }
 
@@ -158,16 +167,30 @@ public class ReturnRequestService {
                         .orElse(null);
 
         if (existing != null) {
-            List<String> submittedKeys = resolveEvidence(
-                    request,
+            List<String> submittedKeys = validateOptionalTickets(
+                    rawImages,
                     currentUserId,
                     orderId,
                     false
-            );
+            ).stream()
+                    .map(ReturnEvidenceTicket::destinationKey)
+                    .toList();
+            String submittedVideoKey = rawVideoToken == null
+                    ? null
+                    : mediaService.validateReturnEvidenceVideoTicket(
+                            rawVideoToken,
+                            currentUserId,
+                            orderId,
+                            false
+                    ).destinationKey();
+
+            List<String> existingKeys = existing.getEvidenceImages() == null
+                    ? List.of()
+                    : existing.getEvidenceImages();
 
             if (existing.getReason().equals(reason)
-                    && existing.getEvidenceImages()
-                    .equals(submittedKeys)) {
+                    && Objects.equals(existingKeys, submittedKeys)
+                    && Objects.equals(existing.getEvidenceVideoUrl(), submittedVideoKey)) {
 
                 // Retry cùng payload: không ghi dữ liệu mới.
                 return new CreateResult(
@@ -230,10 +253,18 @@ public class ReturnRequestService {
             );
         }
 
-        // 10. Xác thực tất cả ảnh trước khi sử dụng.
+        // 10. Xác thực tất cả ảnh và video bằng chứng trước khi sử dụng.
         List<ReturnEvidenceTicket> tickets =
-                validateTickets(
-                        request,
+                validateOptionalTickets(
+                        rawImages,
+                        currentUserId,
+                        orderId,
+                        true
+                );
+        ReturnEvidenceTicket videoTicket = rawVideoToken == null
+                ? null
+                : mediaService.validateReturnEvidenceVideoTicket(
+                        rawVideoToken,
                         currentUserId,
                         orderId,
                         true
@@ -242,6 +273,7 @@ public class ReturnRequestService {
         List<String> evidenceKeys = tickets.stream()
                 .map(ReturnEvidenceTicket::destinationKey)
                 .toList();
+        String evidenceVideoKey = videoTicket == null ? null : videoTicket.destinationKey();
 
         // 11. Tạo return_requests ở trạng thái PENDING_SELLER_RESPONSE (chờ người bán phản hồi trong 24h).
         ReturnRequest created = ReturnRequest.create(
@@ -249,16 +281,20 @@ public class ReturnRequestService {
                 buyer,
                 reason,
                 evidenceKeys,
+                evidenceVideoKey,
                 now,
                 timeoutConfig.getReturnSellerResponseMinutes()
         );
 
         created = returnRepository.saveAndFlush(created);
 
-        // 12. Chuyển ảnh từ staging sang khu vực
+        // 12. Chuyển ảnh và video (nếu có) từ staging sang khu vực
         // lưu bằng chứng riêng tư trên Cloudflare R2.
         for (ReturnEvidenceTicket ticket : tickets) {
             mediaService.promoteReturnEvidence(ticket);
+        }
+        if (videoTicket != null) {
+            mediaService.promoteReturnEvidenceVideo(videoTicket);
         }
 
         // 13. Ghi sự kiện lịch sử trong cùng transaction.
@@ -334,6 +370,7 @@ public class ReturnRequestService {
         }
 
         List<CreateReturnRequest.EvidenceImage> rawImages = request.evidenceImages();
+        String rawVideoToken = trimToNull(request.evidenceVideoUploadToken());
         if (action == SellerReturnAction.DISPUTE) {
             if (responseText == null) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR);
@@ -342,7 +379,7 @@ public class ReturnRequestService {
                 throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
             }
         } else {
-            if (rawImages != null && !rawImages.isEmpty()) {
+            if ((rawImages != null && !rawImages.isEmpty()) || rawVideoToken != null) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR);
             }
         }
@@ -384,13 +421,22 @@ public class ReturnRequestService {
                             .stream()
                             .map(ReturnEvidenceTicket::destinationKey)
                             .toList();
+            String submittedVideoKey = rawVideoToken == null
+                    ? null
+                    : mediaService.validateReturnEvidenceVideoTicket(
+                            rawVideoToken,
+                            currentUserId,
+                            orderId,
+                            false
+                    ).destinationKey();
             List<String> existingKeys = returnRequest.getSellerEvidenceImages() == null
                     ? List.of()
                     : returnRequest.getSellerEvidenceImages();
 
             if (returnRequest.getSellerResponseAction() == action
                     && Objects.equals(returnRequest.getSellerResponse(), responseText)
-                    && Objects.equals(existingKeys, submittedKeys)) {
+                    && Objects.equals(existingKeys, submittedKeys)
+                    && Objects.equals(returnRequest.getSellerEvidenceVideoUrl(), submittedVideoKey)) {
                 return buildResponse(returnRequest, false, true);
             }
             throw new BusinessException(ErrorCode.RETURN_SELLER_RESPONSE_CLOSED);
@@ -448,19 +494,31 @@ public class ReturnRequestService {
                     )
             );
         } else {
-            // 9. Nhánh DISPUTE: xác thực/promote ảnh (nếu có), chuyển PENDING để ADMIN xử lý.
+            // 9. Nhánh DISPUTE: xác thực/promote ảnh và video (nếu có), chuyển PENDING để ADMIN xử lý.
             List<ReturnEvidenceTicket> tickets = (rawImages == null || rawImages.isEmpty())
                     ? List.of()
                     : validateOptionalTickets(rawImages, currentUserId, orderId, true);
+            ReturnEvidenceTicket sellerVideoTicket = rawVideoToken == null
+                    ? null
+                    : mediaService.validateReturnEvidenceVideoTicket(
+                            rawVideoToken,
+                            currentUserId,
+                            orderId,
+                            true
+                    );
             List<String> evidenceKeys = tickets.stream()
                     .map(ReturnEvidenceTicket::destinationKey)
                     .toList();
+            String sellerVideoKey = sellerVideoTicket == null ? null : sellerVideoTicket.destinationKey();
 
-            returnRequest.sellerDispute(responseText, evidenceKeys, now);
+            returnRequest.sellerDispute(responseText, evidenceKeys, sellerVideoKey, now);
             returnRepository.saveAndFlush(returnRequest);
 
             for (ReturnEvidenceTicket ticket : tickets) {
                 mediaService.promoteReturnEvidence(ticket);
+            }
+            if (sellerVideoTicket != null) {
+                mediaService.promoteReturnEvidenceVideo(sellerVideoTicket);
             }
 
             int updated = orderRepository.appendReturnSellerDisputedEvent(
@@ -502,72 +560,12 @@ public class ReturnRequestService {
         return buildResponse(returnRequest, false, true);
     }
 
-    private List<String> resolveEvidence(
-            CreateReturnRequest request,
-            Long userId,
-            Long orderId,
-            boolean checkStorage
-    ) {
-        return validateTickets(
-                request,
-                userId,
-                orderId,
-                checkStorage
-        ).stream()
-                .map(ReturnEvidenceTicket::destinationKey)
-                .toList();
-    }
-
-    private List<ReturnEvidenceTicket> validateTickets(
-            CreateReturnRequest request,
-            Long userId,
-            Long orderId,
-            boolean checkStorage
-    ) {
-        if (request.evidenceImages() == null
-                || request.evidenceImages().isEmpty()
-                || request.evidenceImages().size() > 5) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_RETURN_EVIDENCE
-            );
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
         }
-
-        List<ReturnEvidenceTicket> tickets =
-                new ArrayList<>();
-
-        for (CreateReturnRequest.EvidenceImage image
-                : request.evidenceImages()) {
-
-            if (image == null
-                    || image.uploadToken() == null
-                    || image.uploadToken().isBlank()) {
-                throw new BusinessException(
-                        ErrorCode.INVALID_RETURN_EVIDENCE
-                );
-            }
-
-            tickets.add(
-                    mediaService.validateReturnEvidenceTicket(
-                            image.uploadToken(),
-                            userId,
-                            orderId,
-                            checkStorage
-                    )
-            );
-        }
-
-        // Không cho phép lặp cùng một ảnh trong request.
-        List<String> keys = tickets.stream()
-                .map(ReturnEvidenceTicket::destinationKey)
-                .toList();
-
-        if (new HashSet<>(keys).size() != keys.size()) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_RETURN_EVIDENCE
-            );
-        }
-
-        return tickets;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private List<ReturnEvidenceTicket> validateOptionalTickets(
@@ -681,12 +679,20 @@ public class ReturnRequestService {
                         ? returnRequest.getProcessedBy().getId()
                         : null;
 
+        String evidenceVideoUrl = mediaService.presignReturnEvidenceVideoUrl(
+                returnRequest.getEvidenceVideoUrl()
+        );
+        String sellerEvidenceVideoUrl = mediaService.presignReturnEvidenceVideoUrl(
+                returnRequest.getSellerEvidenceVideoUrl()
+        );
+
         return new ReturnRequestResponse(
                 returnRequest.getId(),
                 returnRequest.getOrder().getId(),
                 returnRequest.getBuyer().getId(),
                 returnRequest.getReason(),
                 imageUrls,
+                evidenceVideoUrl,
                 status,
                 utc(returnRequest.getCreatedAt()),
                 processedBy,
@@ -698,6 +704,7 @@ public class ReturnRequestService {
                 returnRequest.getSellerResponseAction(),
                 returnRequest.getSellerResponse(),
                 sellerImageUrls,
+                sellerEvidenceVideoUrl,
                 utc(returnRequest.getSellerRespondedAt()),
                 utc(returnRequest.getSellerResponseDeadline()),
                 canSellerRespond,

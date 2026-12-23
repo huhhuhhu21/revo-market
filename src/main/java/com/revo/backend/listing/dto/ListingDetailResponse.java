@@ -38,6 +38,7 @@ public record ListingDetailResponse(
         String ward,
         ListingStatus status,
         List<ImageInfo> images,
+        String videoUrl,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
 

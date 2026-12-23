@@ -426,6 +426,7 @@ public class ListingService {
                 listing.getWard(),
                 listing.getStatus(),
                 images,
+                mediaService.presignVideoUrl(listing.getVideoUrl()),
 
                 listing.getCreatedAt().atOffset(ZoneOffset.UTC),
                 listing.getUpdatedAt().atOffset(ZoneOffset.UTC),
@@ -443,20 +444,24 @@ public class ListingService {
         );
     }
     private static Long parseListingId(String raw) {
-        try {
-            long id = Long.parseLong(raw.trim());
-
-            if (id <= 0) {
-                throw new NumberFormatException();
-            }
-
-            return id;
-
-        } catch (NumberFormatException ex) {
+        if (raw == null || !raw.matches("[0-9]+")) {
             throw new BusinessException(
                     ErrorCode.INVALID_LISTING_ID
             );
         }
+
+        try {
+            long id = Long.parseLong(raw);
+
+            if (id > 0) {
+                return id;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+
+        throw new BusinessException(
+                ErrorCode.INVALID_LISTING_ID
+        );
     }
     private record OwnerActions(
             boolean canEdit,
@@ -754,6 +759,15 @@ public class ListingService {
             tickets.add(ticket);
         }
 
+        String rawVideoToken = trimToNull(request.videoUploadToken());
+        MediaService.ListingTicket videoTicket = null;
+        if (rawVideoToken != null) {
+            videoTicket = mediaService.validateListingVideoTicket(rawVideoToken, sellerId);
+            if (listingRepository.existsByVideoUrl(videoTicket.destinationKey())) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+            }
+        }
+
         // 7. Tạo bài đăng.
         ProductListing listing = ProductListing.create(
                 seller,
@@ -773,10 +787,13 @@ public class ListingService {
                 province,
                 ward
         );
+        if (videoTicket != null) {
+            listing.updateVideoUrl(videoTicket.destinationKey());
+        }
 
         listingRepository.saveAndFlush(listing);
 
-        // 8. Copy từng ảnh từ staging sang nơi chính thức.
+        // 8. Copy từng ảnh và video (nếu có) từ staging sang nơi chính thức.
         List<ListingImage> listingImages =
                 new ArrayList<>();
 
@@ -793,6 +810,10 @@ public class ListingService {
                             i + 1
                     )
             );
+        }
+
+        if (videoTicket != null) {
+            mediaService.promoteListingVideo(videoTicket);
         }
 
         // 9. Lưu 1–8 ảnh trong cùng transaction với bài.
@@ -817,19 +838,7 @@ public class ListingService {
         // 1. Kiểm tra cấu trúc PATCH.
         validatePatchFields(patch);
 
-        Long listingId;
-
-        try {
-            listingId = Long.parseLong(rawListingId);
-
-            if (listingId <= 0) {
-                throw new NumberFormatException();
-            }
-        } catch (NumberFormatException ex) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_LISTING_ID
-            );
-        }
+        Long listingId = parseListingId(rawListingId);
 
         // 2. Khóa chia sẻ tài khoản (User[S] -> Listing[X]) để đồng bộ với AdminRestrictionService
         //    mà vẫn tương thích với S-lock của INSERT notifications.
@@ -1067,7 +1076,7 @@ public class ListingService {
             }
         }
 
-        // 7. Chuẩn bị danh sách ảnh mới nếu request có images.
+        // 7. Chuẩn bị danh sách ảnh mới nếu request có images và video mới nếu có videoUploadToken.
         List<SelectedImage> selectedImages = null;
 
         if (patch.has("images")) {
@@ -1076,6 +1085,26 @@ public class ListingService {
                     sellerId,
                     patch.get("images")
             );
+        }
+
+        boolean videoPatched = patch.has("videoUploadToken");
+        MediaService.ListingTicket newVideoTicket = null;
+        String newVideoKey = null;
+        if (videoPatched) {
+            JsonNode videoNode = patch.get("videoUploadToken");
+            if (videoNode != null && !videoNode.isNull()) {
+                if (!videoNode.isTextual()) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+                }
+                String token = videoNode.textValue().trim();
+                if (!token.isEmpty()) {
+                    newVideoTicket = mediaService.validateListingVideoTicket(token, sellerId);
+                    if (listingRepository.existsByVideoUrl(newVideoTicket.destinationKey())) {
+                        throw new BusinessException(ErrorCode.UPLOAD_TOKEN_INVALID);
+                    }
+                    newVideoKey = newVideoTicket.destinationKey();
+                }
+            }
         }
 
         // 8. Cập nhật nội dung bài.
@@ -1163,6 +1192,29 @@ public class ListingService {
             }
         }
 
+        // 9b. Cập nhật hoặc gỡ video bài đăng nếu client có gửi videoUploadToken.
+        if (videoPatched) {
+            String oldVideoUrl = listing.getVideoUrl();
+            if (newVideoTicket != null) {
+                mediaService.promoteListingVideo(newVideoTicket);
+            }
+            listing.updateVideoUrl(newVideoKey);
+
+            // Dọn best-effort video cũ trên R2 sau khi transaction commit nếu bị thay hoặc gỡ.
+            if (oldVideoUrl != null
+                    && !Objects.equals(oldVideoUrl, newVideoKey)
+                    && TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                mediaService.deleteListingVideoBestEffort(oldVideoUrl);
+                            }
+                        }
+                );
+            }
+        }
+
         // 10. Lưu và trả kết quả.
         listingRepository.saveAndFlush(listing);
         entityManager.refresh(listing);
@@ -1198,7 +1250,8 @@ public class ListingService {
                 "allowNegotiation",
                 "province",
                 "ward",
-                "images"
+                "images",
+                "videoUploadToken"
         );
 
         for (String field : patch.propertyNames()) {
@@ -1529,20 +1582,7 @@ public class ListingService {
             String rawListingId
     ) {
         // 1. Kiểm tra listingId.
-        Long listingId;
-
-        try {
-            listingId = Long.parseLong(rawListingId);
-
-            if (listingId <= 0) {
-                throw new NumberFormatException();
-            }
-
-        } catch (NumberFormatException ex) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_LISTING_ID
-            );
-        }
+        Long listingId = parseListingId(rawListingId);
 
         // 2. Khóa chia sẻ tài khoản người dùng (User[S] -> Listing[X]).
         User seller = userRepository

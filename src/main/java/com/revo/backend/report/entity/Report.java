@@ -50,6 +50,9 @@ public class Report {
     @Column(name = "evidence_images", nullable = false, columnDefinition = "json")
     private List<String> evidenceImages = new ArrayList<>();
 
+    @Column(name = "evidence_video_url", length = 2048)
+    private String evidenceVideoUrl;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 16)
     private ReportStatus status = ReportStatus.PENDING;
@@ -83,6 +86,17 @@ public class Report {
             List<String> evidenceImages,
             LocalDateTime now
     ) {
+        return userReport(reporter, reportedUser, content, evidenceImages, null, now);
+    }
+
+    public static Report userReport(
+            User reporter,
+            User reportedUser,
+            String content,
+            List<String> evidenceImages,
+            String evidenceVideoUrl,
+            LocalDateTime now
+    ) {
         Report report = new Report();
         report.reporter = reporter;
         report.reportedUser = reportedUser;
@@ -90,6 +104,7 @@ public class Report {
         report.type = ReportType.USER_REPORT;
         report.content = content;
         report.evidenceImages = evidenceImages == null ? List.of() : List.copyOf(evidenceImages);
+        report.evidenceVideoUrl = evidenceVideoUrl;
         report.status = ReportStatus.PENDING;
         report.createdAt = now;
         return report;
@@ -106,6 +121,18 @@ public class Report {
             List<String> evidenceImages,
             LocalDateTime now
     ) {
+        return orderComplaint(reporter, order, reportedUser, content, evidenceImages, null, now);
+    }
+
+    public static Report orderComplaint(
+            User reporter,
+            Order order,
+            User reportedUser,
+            String content,
+            List<String> evidenceImages,
+            String evidenceVideoUrl,
+            LocalDateTime now
+    ) {
         Report report = new Report();
         report.reporter = reporter;
         report.reportedUser = reportedUser;
@@ -113,6 +140,7 @@ public class Report {
         report.type = ReportType.ORDER_COMPLAINT;
         report.content = content;
         report.evidenceImages = evidenceImages == null ? List.of() : List.copyOf(evidenceImages);
+        report.evidenceVideoUrl = evidenceVideoUrl;
         report.status = ReportStatus.PENDING;
         report.createdAt = now;
         return report;
@@ -154,6 +182,7 @@ public class Report {
     public ReportType getType() { return type; }
     public String getContent() { return content; }
     public List<String> getEvidenceImages() { return evidenceImages; }
+    public String getEvidenceVideoUrl() { return evidenceVideoUrl; }
     public ReportStatus getStatus() { return status; }
     public ReportResolutionAction getResolutionAction() { return resolutionAction; }
     public String getResolutionReason() { return resolutionReason; }

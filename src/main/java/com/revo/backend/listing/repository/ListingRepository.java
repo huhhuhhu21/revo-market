@@ -16,6 +16,8 @@ public interface ListingRepository
         extends JpaRepository<ProductListing, Long>,
         JpaSpecificationExecutor<ProductListing> {
 
+    boolean existsByVideoUrl(String videoUrl);
+
     @Override
     @EntityGraph(attributePaths = {"category", "seller"})
     Page<ProductListing> findAll(

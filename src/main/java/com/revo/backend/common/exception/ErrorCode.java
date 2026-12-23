@@ -857,6 +857,19 @@ public enum ErrorCode {
     INTERNAL_SERVER_ERROR(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau."
+    ),
+
+    INVALID_VIDEO(
+            HttpStatus.BAD_REQUEST,
+            "Video không hợp lệ hoặc định dạng không được hỗ trợ."
+    ),
+    VIDEO_TOO_LARGE(
+            HttpStatus.PAYLOAD_TOO_LARGE,
+            "Video vượt quá dung lượng cho phép."
+    ),
+    VIDEO_TOO_LONG(
+            HttpStatus.UNPROCESSABLE_CONTENT,
+            "Video vượt quá thời lượng cho phép (phải dưới 30 giây)."
     );
 
 

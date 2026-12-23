@@ -251,6 +251,7 @@ public class AdminListingModerationService {
                 listing.getProvince(),
                 listing.getWard(),
                 images,
+                mediaService.presignVideoUrl(listing.getVideoUrl()),
                 listing.getStatus(),
                 listing.getHiddenReasonType(),
                 listing.isAdminHidden(),

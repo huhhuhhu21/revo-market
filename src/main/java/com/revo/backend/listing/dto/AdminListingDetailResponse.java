@@ -27,6 +27,7 @@ public record AdminListingDetailResponse(
         String province,
         String ward,
         List<ListingDetailResponse.ImageInfo> images,
+        String videoUrl,
         ListingStatus status,
         String hiddenReasonType,
         boolean isAdminHidden,

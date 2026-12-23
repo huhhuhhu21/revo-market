@@ -332,11 +332,31 @@ public class AiSuggestionService {
             );
         }
 
+        Long listedPrice = raw.listedPrice();
+        boolean invalidListedPrice = raw.invalidListedPrice();
+        if (listedPrice != null && (listedPrice <= 0 || listedPrice > 100_000_000_000L)) {
+            listedPrice = null;
+            invalidListedPrice = true;
+        }
+        if (invalidListedPrice) {
+            warnings.add("AI trả về giá niêm yết không hợp lệ nên đã được bỏ qua.");
+        }
+
+        String itemCondition = raw.itemCondition();
+        boolean invalidItemCondition = raw.invalidItemCondition();
+        if (itemCondition != null && !("NEW".equals(itemCondition) || "USED".equals(itemCondition))) {
+            itemCondition = null;
+            invalidItemCondition = true;
+        }
+        if (invalidItemCondition) {
+            warnings.add("AI trả về tình trạng sản phẩm không hợp lệ nên đã được bỏ qua.");
+        }
+
         return new ListingSuggestionResponse(
                 title,
                 suggestedCategory,
-                raw.listedPrice(),
-                raw.itemCondition(),
+                listedPrice,
+                itemCondition,
                 warnings
         );
     }

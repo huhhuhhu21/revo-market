@@ -64,9 +64,50 @@ public record CreateListingRequest(
 
         @NotNull
         @Size(min = 1, max = 8)
-        List<@NotNull @Valid ImageInput> images
+        List<@NotNull @Valid ImageInput> images,
+
+        String videoUploadToken
 
 ) {
+
+    public CreateListingRequest(
+            String title,
+            String description,
+            Long categoryId,
+            BigDecimal listedPrice,
+            ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            Boolean hasDefects,
+            String knownDefects,
+            Boolean allowNegotiation,
+            String province,
+            String ward,
+            List<ImageInput> images
+    ) {
+        this(
+                title,
+                description,
+                categoryId,
+                listedPrice,
+                itemCondition,
+                conditionGrade,
+                brand,
+                warrantyType,
+                warrantyUntil,
+                includedAccessories,
+                hasDefects,
+                knownDefects,
+                allowNegotiation,
+                province,
+                ward,
+                images,
+                null
+        );
+    }
 
     public record ImageInput(
 

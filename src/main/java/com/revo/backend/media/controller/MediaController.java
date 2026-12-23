@@ -37,4 +37,20 @@ public class MediaController {
         return mediaService.upload(userId, file, purpose);
     }
 
+    @PostMapping(
+            value = "/videos",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    @ResponseStatus(HttpStatus.CREATED)
+    public MediaUploadResponse uploadVideo(
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(defaultValue = "LISTING_VIDEO")
+            String purpose,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Long userId = Long.parseLong(jwt.getSubject());
+
+        return mediaService.uploadVideo(userId, file, purpose);
+    }
+
 }

@@ -7,5 +7,16 @@ public record CreateReportRequest(
         Long reportedUserId,
         Long orderId,
         String content,
-        List<String> evidenceUploadTokens
-) {}
+        List<String> evidenceUploadTokens,
+        String evidenceVideoUploadToken
+) {
+    public CreateReportRequest(
+            String type,
+            Long reportedUserId,
+            Long orderId,
+            String content,
+            List<String> evidenceUploadTokens
+    ) {
+        this(type, reportedUserId, orderId, content, evidenceUploadTokens, null);
+    }
+}

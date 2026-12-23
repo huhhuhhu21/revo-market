@@ -30,6 +30,7 @@ public class DeepSeekSuggestionClient {
 
     private static final URI ENDPOINT =
             URI.create("https://api.deepseek.com/v1/responses");
+    private static final long MAX_LISTED_PRICE = 100_000_000_000L;
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
@@ -42,8 +43,19 @@ public class DeepSeekSuggestionClient {
             String title,
             Long categoryId,
             Long listedPrice,
-            String itemCondition
-    ) {}
+            String itemCondition,
+            boolean invalidListedPrice,
+            boolean invalidItemCondition
+    ) {
+        public RawSuggestion(
+                String title,
+                Long categoryId,
+                Long listedPrice,
+                String itemCondition
+        ) {
+            this(title, categoryId, listedPrice, itemCondition, false, false);
+        }
+    }
 
     public DeepSeekSuggestionClient(
             JsonMapper jsonMapper,
@@ -334,7 +346,7 @@ public class DeepSeekSuggestionClient {
         }
     }
 
-    private RawSuggestion parseResponse(JsonNode root) {
+    RawSuggestion parseResponse(JsonNode root) {
 
         if (root == null || !root.isObject()) {
             log.warn("DeepSeek response root is not a JSON object");
@@ -427,39 +439,39 @@ public class DeepSeekSuggestionClient {
                 }
 
                 Long listedPrice = null;
+                boolean invalidListedPrice = false;
 
                 if (!priceNode.isNull()) {
 
                     if (!priceNode.isIntegralNumber()
                             || !priceNode.canConvertToLong()
-                            || priceNode.longValue() <= 0) {
+                            || priceNode.longValue() <= 0
+                            || priceNode.longValue() > MAX_LISTED_PRICE) {
 
-                        throw new BusinessException(
-                                ErrorCode.AI_UNAVAILABLE
-                        );
+                        // Hạ trường giá lỗi về null thay vì làm hỏng cả kết quả gợi ý AI.
+                        log.warn("DeepSeek returned invalid listedPrice={}, degrading to null", priceNode);
+                        invalidListedPrice = true;
+                    } else {
+                        listedPrice = priceNode.longValue();
                     }
-
-                    listedPrice = priceNode.longValue();
                 }
 
                 String itemCondition = null;
+                boolean invalidItemCondition = false;
 
                 if (!conditionNode.isNull()) {
 
                     if (!conditionNode.isTextual()) {
-                        throw new BusinessException(
-                                ErrorCode.AI_UNAVAILABLE
-                        );
-                    }
-
-                    itemCondition = conditionNode.stringValue();
-
-                    if (!itemCondition.equals("NEW")
-                            && !itemCondition.equals("USED")) {
-
-                        throw new BusinessException(
-                                ErrorCode.AI_UNAVAILABLE
-                        );
+                        log.warn("DeepSeek returned non-textual itemCondition={}, degrading to null", conditionNode);
+                        invalidItemCondition = true;
+                    } else {
+                        String rawCondition = conditionNode.stringValue();
+                        if ("NEW".equals(rawCondition) || "USED".equals(rawCondition)) {
+                            itemCondition = rawCondition;
+                        } else {
+                            log.warn("DeepSeek returned unsupported itemCondition={}, degrading to null", rawCondition);
+                            invalidItemCondition = true;
+                        }
                     }
                 }
 
@@ -467,7 +479,9 @@ public class DeepSeekSuggestionClient {
                         titleNode.stringValue(),
                         categoryId,
                         listedPrice,
-                        itemCondition
+                        itemCondition,
+                        invalidListedPrice,
+                        invalidItemCondition
                 );
             }
         }

@@ -8,12 +8,14 @@ import com.revo.backend.media.dto.MediaUploadResponse;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -39,7 +41,11 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -57,12 +63,33 @@ public class MediaService {
     private static final long MAX_BYTES = 3L * 1024 * 1024;
     private static final long MAX_PIXELS = 12_000_000L;
     private static final long TOKEN_TTL_SECONDS = 7200;
+    private static final long DEFAULT_MAX_VIDEO_BYTES = 31_457_280L;
+    private static final long DEFAULT_MAX_VIDEO_DURATION_SECONDS = 30L;
+    private static final Duration IMAGE_PRESIGN_TTL = Duration.ofMinutes(15);
+    private static final Duration VIDEO_PRESIGN_TTL = Duration.ofMinutes(30);
+    private static final int VIDEO_COPY_BUFFER_BYTES = 8192;
+
+    private static final String VIDEO_EXT_PATTERN = "(mp4|mov|webm)";
+    private static final String LISTING_VIDEO_STAGING_REGEX =
+            "staging/listings/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
+    private static final String LISTING_VIDEO_DEST_REGEX =
+            "listings/[0-9]+/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
+    private static final String RETURN_VIDEO_STAGING_REGEX =
+            "staging/returns/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
+    private static final String RETURN_VIDEO_DEST_REGEX =
+            "returns/[0-9]+/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
+    private static final String REPORT_VIDEO_STAGING_REGEX =
+            "staging/reports/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
+    private static final String REPORT_VIDEO_DEST_REGEX =
+            "reports/[0-9]+/videos/[a-f0-9]{32}\\." + VIDEO_EXT_PATTERN;
 
     private final UserRepository userRepository;
     private final S3Client s3Client;
     private final String r2Bucket;
     private final byte[] ticketKey;
     private final S3Presigner s3Presigner;
+    private final long maxVideoBytes;
+    private final long maxVideoDurationSeconds;
 
     private static final Logger log =
             LoggerFactory.getLogger(MediaService.class);
@@ -77,17 +104,51 @@ public class MediaService {
             byte[] content
     ) {}
 
+    private record VerifiedTicketPayload(
+            String sourceKey,
+            long expiresAt
+    ) {}
+
+    public MediaService(
+            UserRepository userRepository,
+            S3Client s3Client,
+            String r2Bucket,
+            String secretBase64,
+            S3Presigner s3Presigner
+    ) {
+        this(
+                userRepository,
+                s3Client,
+                r2Bucket,
+                secretBase64,
+                s3Presigner,
+                DEFAULT_MAX_VIDEO_BYTES,
+                DEFAULT_MAX_VIDEO_DURATION_SECONDS
+        );
+    }
+
+    @Autowired
     public MediaService(
             UserRepository userRepository,
             S3Client s3Client,
             @Value("${app.r2.bucket}") String r2Bucket,
             @Value("${app.media.ticket-secret-base64}") String secretBase64,
-            S3Presigner s3Presigner
+            S3Presigner s3Presigner,
+            @Value("${app.media.video.max-bytes:31457280}") long maxVideoBytes,
+            @Value("${app.media.video.max-duration-seconds:30}") long maxVideoDurationSeconds
     ) {
         this.userRepository = userRepository;
         this.s3Client = s3Client;
         this.r2Bucket = r2Bucket;
         this.s3Presigner = s3Presigner;
+        if (maxVideoBytes <= 0) {
+            throw new IllegalStateException("app.media.video.max-bytes phải lớn hơn 0.");
+        }
+        if (maxVideoDurationSeconds <= 0) {
+            throw new IllegalStateException("app.media.video.max-duration-seconds phải lớn hơn 0.");
+        }
+        this.maxVideoBytes = maxVideoBytes;
+        this.maxVideoDurationSeconds = maxVideoDurationSeconds;
 
         try {
             this.ticketKey = Base64.getDecoder()
@@ -232,7 +293,7 @@ public class MediaService {
         );
 
         // 6. Ký URL xem trước ngắn hạn (15 phút) cho ảnh staging vừa upload (B06 previewUrl).
-        String previewUrl = presignStagingPreviewUrl(objectKey);
+        String previewUrl = presignStagingPreviewUrl(objectKey, IMAGE_PRESIGN_TTL);
 
         return new MediaUploadResponse(
                 uploadToken,
@@ -246,22 +307,258 @@ public class MediaService {
         );
     }
 
-    private String presignStagingPreviewUrl(String stagingKey) {
+    /**
+     * Tải video lên thư mục staging trên R2 (tối đa {@code maxVideoBytes}, thời lượng {@code < maxVideoDurationSeconds}).
+     * Chỉ hỗ trợ 3 mục đích: LISTING_VIDEO, RETURN_EVIDENCE_VIDEO, REPORT_EVIDENCE_VIDEO (Chat không cho gửi video).
+     */
+    public MediaUploadResponse uploadVideo(
+            Long userId,
+            MultipartFile file,
+            String purpose
+    ) {
+        boolean isListingVideo = "LISTING_VIDEO".equals(purpose);
+        boolean isReturnEvidenceVideo = "RETURN_EVIDENCE_VIDEO".equals(purpose);
+        boolean isReportEvidenceVideo = "REPORT_EVIDENCE_VIDEO".equals(purpose);
+        if (!isListingVideo && !isReturnEvidenceVideo && !isReportEvidenceVideo) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mục đích tải video (purpose) không hợp lệ."
+            );
+        }
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
+        }
+        // USER bị RESTRICTED vẫn được upload RETURN_EVIDENCE_VIDEO và REPORT_EVIDENCE_VIDEO,
+        // nhưng bị chặn upload LISTING_VIDEO.
+        if (user.getStatus() != User.Status.ACTIVE
+                && !isReturnEvidenceVideo
+                && !isReportEvidenceVideo) {
+            throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
+        }
+
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_VIDEO);
+        }
+        if (file.getSize() > maxVideoBytes) {
+            throw new BusinessException(ErrorCode.VIDEO_TOO_LARGE);
+        }
+
+        Path tempFile = null;
         try {
-            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
-                    .signatureDuration(Duration.ofMinutes(15))
-                    .getObjectRequest(
-                            GetObjectRequest.builder()
-                                    .bucket(r2Bucket)
-                                    .key(stagingKey)
-                                    .build()
-                    )
-                    .build();
-            return s3Presigner.presignGetObject(presignRequest).url().toString();
+            tempFile = Files.createTempFile("revo-video-", ".tmp");
+            long totalBytes = streamToTempFileWithLimit(file, tempFile, maxVideoBytes);
+            if (totalBytes <= 0) {
+                throw new BusinessException(ErrorCode.INVALID_VIDEO);
+            }
+
+            // Kiểm tra chữ ký định dạng (MP4/MOV/WebM) và thời lượng < 30 giây bằng Java thuần.
+            VideoFormatInspector.Result inspected =
+                    VideoFormatInspector.inspect(tempFile, maxVideoDurationSeconds);
+
+            String stagingPrefix;
+            if (isReturnEvidenceVideo) {
+                stagingPrefix = "staging/returns/videos/";
+            } else if (isReportEvidenceVideo) {
+                stagingPrefix = "staging/reports/videos/";
+            } else {
+                stagingPrefix = "staging/listings/videos/";
+            }
+
+            String objectKey = stagingPrefix
+                    + UUID.randomUUID().toString().replace("-", "")
+                    + "." + inspected.extension();
+
+            try {
+                PutObjectRequest putRequest = PutObjectRequest.builder()
+                        .bucket(r2Bucket)
+                        .key(objectKey)
+                        .contentType(inspected.mimeType())
+                        .cacheControl("private, no-store")
+                        .overrideConfiguration(videoRequestOverride())
+                        .build();
+
+                s3Client.putObject(
+                        putRequest,
+                        RequestBody.fromFile(tempFile)
+                );
+            } catch (SdkException ex) {
+                log.error("R2 putObject failed for staging video key {}", objectKey, ex);
+                throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+            }
+
+            Instant expiresAt = Instant.now().plusSeconds(TOKEN_TTL_SECONDS);
+            String uploadToken = signUploadTicket(userId, objectKey, expiresAt, purpose);
+            String previewUrl = presignStagingPreviewUrl(objectKey, VIDEO_PRESIGN_TTL);
+
+            return new MediaUploadResponse(
+                    uploadToken,
+                    previewUrl,
+                    inspected.mimeType(),
+                    totalBytes,
+                    OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC)
+            );
+        } catch (IOException ex) {
+            log.warn("Failed to read uploaded video stream for user {}", userId, ex);
+            throw new BusinessException(ErrorCode.INVALID_VIDEO);
+        } finally {
+            deleteTempFileQuietly(tempFile);
+        }
+    }
+
+    private static long streamToTempFileWithLimit(
+            MultipartFile file,
+            Path tempFile,
+            long maxBytes
+    ) throws IOException {
+        long total = 0;
+        byte[] buffer = new byte[VIDEO_COPY_BUFFER_BYTES];
+        try (InputStream in = file.getInputStream();
+             OutputStream out = Files.newOutputStream(tempFile)) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new BusinessException(ErrorCode.VIDEO_TOO_LARGE);
+                }
+                out.write(buffer, 0, read);
+            }
+        }
+        return total;
+    }
+
+    private static void deleteTempFileQuietly(Path tempFile) {
+        if (tempFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(tempFile);
+        } catch (IOException ex) {
+            log.warn("Could not delete temporary video file {}", tempFile, ex);
+        }
+    }
+
+    private static AwsRequestOverrideConfiguration videoRequestOverride() {
+        return AwsRequestOverrideConfiguration.builder()
+                .apiCallAttemptTimeout(Duration.ofSeconds(30))
+                .apiCallTimeout(Duration.ofSeconds(60))
+                .build();
+    }
+
+    private String presignStagingPreviewUrl(String stagingKey, Duration ttl) {
+        try {
+            return presignObjectUrl(stagingKey, ttl);
         } catch (SdkException ex) {
             log.error("R2 presign preview failed for staging key {}", stagingKey, ex);
             return null;
         }
+    }
+
+    private String presignObjectUrl(String objectKey, Duration ttl) {
+        GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                .signatureDuration(ttl)
+                .getObjectRequest(
+                        GetObjectRequest.builder()
+                                .bucket(r2Bucket)
+                                .key(objectKey)
+                                .build()
+                )
+                .build();
+        return s3Presigner.presignGetObject(presignRequest).url().toString();
+    }
+
+    private VerifiedTicketPayload verifyTicketPayload(
+            String token,
+            Long userId,
+            String expectedPurpose,
+            String sourceKeyRegex,
+            ErrorCode invalidError
+    ) {
+        if (token == null || token.isBlank() || userId == null) {
+            throw new BusinessException(invalidError);
+        }
+
+        String[] segments = token.split("\\.", -1);
+        if (segments.length != 2) {
+            throw new BusinessException(invalidError);
+        }
+
+        try {
+            Base64.Decoder decoder = Base64.getUrlDecoder();
+            byte[] payloadBytes = decoder.decode(segments[0]);
+            byte[] providedSignature = decoder.decode(segments[1]);
+
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(ticketKey, "HmacSHA256"));
+            byte[] expectedSignature = mac.doFinal(payloadBytes);
+
+            if (!MessageDigest.isEqual(expectedSignature, providedSignature)) {
+                throw new BusinessException(invalidError);
+            }
+
+            String[] parts = new String(payloadBytes, StandardCharsets.UTF_8)
+                    .split("\\|", -1);
+            if (parts.length != 5
+                    || !"v1".equals(parts[0])
+                    || !userId.toString().equals(parts[1])
+                    || !expectedPurpose.equals(parts[2])) {
+                throw new BusinessException(invalidError);
+            }
+
+            String sourceKey = parts[3];
+            if (!sourceKey.matches(sourceKeyRegex)) {
+                throw new BusinessException(invalidError);
+            }
+
+            long expiresAt = Long.parseLong(parts[4]);
+            return new VerifiedTicketPayload(sourceKey, expiresAt);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (IllegalArgumentException | GeneralSecurityException ex) {
+            throw new BusinessException(invalidError);
+        }
+    }
+
+    private void verifyStagingVideoOnR2(String sourceKey, ErrorCode invalidError) {
+        try {
+            HeadObjectResponse head = s3Client.headObject(
+                    HeadObjectRequest.builder()
+                            .bucket(r2Bucket)
+                            .key(sourceKey)
+                            .build()
+            );
+            Long bytes = head.contentLength();
+            String mime = head.contentType();
+            if (bytes == null
+                    || bytes <= 0
+                    || bytes > maxVideoBytes
+                    || !isAllowedVideoMimeType(mime)) {
+                throw new BusinessException(invalidError);
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                throw new BusinessException(invalidError);
+            }
+            log.error("R2 headObject failed while validating staging video {}", sourceKey, ex);
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        } catch (SdkException ex) {
+            log.error("R2 SDK error while validating staging video {}", sourceKey, ex);
+            throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        }
+    }
+
+    private static boolean isAllowedVideoMimeType(String mime) {
+        return "video/mp4".equals(mime)
+                || "video/quicktime".equals(mime)
+                || "video/webm".equals(mime);
     }
 
     private String signUploadTicket(
@@ -634,57 +931,66 @@ public class MediaService {
 
 
     public void promoteListingImage(ListingTicket ticket) {
+        ErrorCode invalidTokenError = ticket.destinationKey().startsWith("returns/")
+                ? ErrorCode.INVALID_RETURN_EVIDENCE
+                : ErrorCode.UPLOAD_TOKEN_INVALID;
+        promoteObject(ticket.sourceKey(), ticket.destinationKey(), invalidTokenError, false);
+    }
+
+    private void promoteObject(
+            String sourceKey,
+            String destinationKey,
+            ErrorCode invalidTokenError,
+            boolean isVideo
+    ) {
 
         if (!TransactionSynchronizationManager
                 .isSynchronizationActive()) {
 
             throw new IllegalStateException(
-                    "Thao tác lưu ảnh cần transaction MySQL."
+                    "Thao tác lưu media cần transaction MySQL."
             );
         }
 
-        ErrorCode invalidTokenError = ticket.destinationKey().startsWith("returns/")
-                ? ErrorCode.INVALID_RETURN_EVIDENCE
-                : ErrorCode.UPLOAD_TOKEN_INVALID;
-
         // 1. Kiểm tra object đích chưa tồn tại trên R2 trước khi copy để chặn tái sử dụng
-        //    uploadToken đồng thời và tránh rollback xóa nhầm ảnh đã commit của giao dịch khác.
+        //    uploadToken đồng thời và tránh rollback xóa nhầm file đã commit của giao dịch khác.
         try {
             s3Client.headObject(
                     HeadObjectRequest.builder()
                             .bucket(r2Bucket)
-                            .key(ticket.destinationKey())
+                            .key(destinationKey)
                             .build()
             );
             throw new BusinessException(invalidTokenError);
         } catch (S3Exception ex) {
             if (ex.statusCode() != 404) {
-                log.error("R2 headObject failed for destination key {}", ticket.destinationKey(), ex);
+                log.error("R2 headObject failed for destination key {}", destinationKey, ex);
                 throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
             }
         } catch (SdkException ex) {
-            log.error("R2 SDK error during headObject for destination key {}", ticket.destinationKey(), ex);
+            log.error("R2 SDK error during headObject for destination key {}", destinationKey, ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         }
 
         // 2. Copy sang đường dẫn chính thức trước; nếu thất bại thì không đăng ký xóa destinationKey.
         try {
-            s3Client.copyObject(
-                    CopyObjectRequest.builder()
-                            .sourceBucket(r2Bucket)
-                            .sourceKey(ticket.sourceKey())
-                            .destinationBucket(r2Bucket)
-                            .destinationKey(ticket.destinationKey())
-                            .build()
-            );
+            CopyObjectRequest.Builder copyBuilder = CopyObjectRequest.builder()
+                    .sourceBucket(r2Bucket)
+                    .sourceKey(sourceKey)
+                    .destinationBucket(r2Bucket)
+                    .destinationKey(destinationKey);
+            if (isVideo) {
+                copyBuilder.overrideConfiguration(videoRequestOverride());
+            }
+            s3Client.copyObject(copyBuilder.build());
         } catch (S3Exception ex) {
             if (ex.statusCode() == 404) {
                 throw new BusinessException(invalidTokenError);
             }
-            log.error("R2 copyObject failed from {} to {}", ticket.sourceKey(), ticket.destinationKey(), ex);
+            log.error("R2 copyObject failed from {} to {}", sourceKey, destinationKey, ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         } catch (SdkException ex) {
-            log.error("R2 SDK error during copyObject from {} to {}", ticket.sourceKey(), ticket.destinationKey(), ex);
+            log.error("R2 SDK error during copyObject from {} to {}", sourceKey, destinationKey, ex);
             throw new BusinessException(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         }
 
@@ -697,8 +1003,8 @@ public class MediaService {
 
                         String keyToDelete =
                                 status == STATUS_COMMITTED
-                                        ? ticket.sourceKey()
-                                        : ticket.destinationKey();
+                                        ? sourceKey
+                                        : destinationKey;
 
                         try {
                             s3Client.deleteObject(
@@ -718,6 +1024,147 @@ public class MediaService {
                     }
                 }
         );
+    }
+
+    // =========================================================================
+    // Video validation, promote, presign (30 phút) & cleanup cho 3 luồng nghiệp vụ
+    // =========================================================================
+
+    public ListingTicket validateListingVideoTicket(String token, Long userId) {
+        VerifiedTicketPayload verified = verifyTicketPayload(
+                token,
+                userId,
+                "LISTING_VIDEO",
+                LISTING_VIDEO_STAGING_REGEX,
+                ErrorCode.UPLOAD_TOKEN_INVALID
+        );
+        if (Instant.now().getEpochSecond() >= verified.expiresAt()) {
+            throw new BusinessException(ErrorCode.UPLOAD_TOKEN_EXPIRED);
+        }
+        verifyStagingVideoOnR2(verified.sourceKey(), ErrorCode.UPLOAD_TOKEN_INVALID);
+
+        String filename = verified.sourceKey().substring("staging/listings/videos/".length());
+        return new ListingTicket(
+                verified.sourceKey(),
+                "listings/" + userId + "/videos/" + filename
+        );
+    }
+
+    public void promoteListingVideo(ListingTicket ticket) {
+        promoteObject(
+                ticket.sourceKey(),
+                ticket.destinationKey(),
+                ErrorCode.UPLOAD_TOKEN_INVALID,
+                true
+        );
+    }
+
+    public String presignVideoUrl(String storedKey) {
+        if (storedKey == null || !storedKey.matches(LISTING_VIDEO_DEST_REGEX)) {
+            return null;
+        }
+        return presignObjectUrl(storedKey, VIDEO_PRESIGN_TTL);
+    }
+
+    /**
+     * Xóa best-effort object video bài đăng trên R2 (dùng trong afterCommit khi gỡ/thay video ở B08).
+     */
+    public void deleteListingVideoBestEffort(String objectKey) {
+        if (objectKey == null || !objectKey.matches(LISTING_VIDEO_DEST_REGEX)) {
+            return;
+        }
+        try {
+            s3Client.deleteObject(
+                    DeleteObjectRequest.builder()
+                            .bucket(r2Bucket)
+                            .key(objectKey)
+                            .build()
+            );
+        } catch (SdkException ex) {
+            log.error("R2 best-effort deleteObject failed for listing video {}", objectKey, ex);
+        }
+    }
+
+    public ReturnEvidenceTicket validateReturnEvidenceVideoTicket(
+            String token,
+            Long userId,
+            Long orderId,
+            boolean checkStorage
+    ) {
+        if (orderId == null || orderId <= 0) {
+            throw new BusinessException(ErrorCode.INVALID_RETURN_EVIDENCE);
+        }
+        VerifiedTicketPayload verified = verifyTicketPayload(
+                token,
+                userId,
+                "RETURN_EVIDENCE_VIDEO",
+                RETURN_VIDEO_STAGING_REGEX,
+                ErrorCode.INVALID_RETURN_EVIDENCE
+        );
+        if (checkStorage) {
+            if (Instant.now().getEpochSecond() >= verified.expiresAt()) {
+                throw new BusinessException(ErrorCode.UPLOAD_TOKEN_EXPIRED);
+            }
+            verifyStagingVideoOnR2(verified.sourceKey(), ErrorCode.INVALID_RETURN_EVIDENCE);
+        }
+
+        String filename = verified.sourceKey().substring("staging/returns/videos/".length());
+        return new ReturnEvidenceTicket(
+                verified.sourceKey(),
+                "returns/" + orderId + "/videos/" + filename
+        );
+    }
+
+    public void promoteReturnEvidenceVideo(ReturnEvidenceTicket ticket) {
+        promoteObject(
+                ticket.sourceKey(),
+                ticket.destinationKey(),
+                ErrorCode.INVALID_RETURN_EVIDENCE,
+                true
+        );
+    }
+
+    public String presignReturnEvidenceVideoUrl(String storedKey) {
+        if (storedKey == null || !storedKey.matches(RETURN_VIDEO_DEST_REGEX)) {
+            return null;
+        }
+        return presignObjectUrl(storedKey, VIDEO_PRESIGN_TTL);
+    }
+
+    public ReportEvidenceTicket validateReportEvidenceVideoTicket(String token, Long userId) {
+        VerifiedTicketPayload verified = verifyTicketPayload(
+                token,
+                userId,
+                "REPORT_EVIDENCE_VIDEO",
+                REPORT_VIDEO_STAGING_REGEX,
+                ErrorCode.UPLOAD_TOKEN_INVALID
+        );
+        if (Instant.now().getEpochSecond() >= verified.expiresAt()) {
+            throw new BusinessException(ErrorCode.UPLOAD_TOKEN_EXPIRED);
+        }
+        verifyStagingVideoOnR2(verified.sourceKey(), ErrorCode.UPLOAD_TOKEN_INVALID);
+
+        String filename = verified.sourceKey().substring("staging/reports/videos/".length());
+        return new ReportEvidenceTicket(
+                verified.sourceKey(),
+                "reports/" + userId + "/videos/" + filename
+        );
+    }
+
+    public void promoteReportEvidenceVideo(ReportEvidenceTicket ticket) {
+        promoteObject(
+                ticket.sourceKey(),
+                ticket.destinationKey(),
+                ErrorCode.UPLOAD_TOKEN_INVALID,
+                true
+        );
+    }
+
+    public String presignReportEvidenceVideoUrl(String storedKey) {
+        if (storedKey == null || !storedKey.matches(REPORT_VIDEO_DEST_REGEX)) {
+            return null;
+        }
+        return presignObjectUrl(storedKey, VIDEO_PRESIGN_TTL);
     }
 
     public String presignImageUrl(String storedKey) {

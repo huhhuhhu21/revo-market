@@ -97,7 +97,7 @@ public class ReportService {
             throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
         }
 
-        // 2. Chuẩn hóa nội dung và kiểm tra nhanh quyền / đầu vào TRƯỚC khi gọi R2 headObject
+        // 2. Chuẩn hóa nội dung, danh sách ảnh và token video tùy chọn
         String content = normalizeOptionalText(request.content(), MAX_CONTENT_LENGTH);
         List<String> rawTokens = request.evidenceUploadTokens() == null
                 ? List.of()
@@ -105,63 +105,48 @@ public class ReportService {
         if (rawTokens.size() > MAX_EVIDENCE_IMAGES) {
             throw new BusinessException(ErrorCode.EVIDENCE_LIMIT_EXCEEDED);
         }
+        String videoToken = trimToNull(request.evidenceVideoUploadToken());
 
+        // 3. Kiểm tra toàn bộ nghiệp vụ cơ bản & đối tượng đích trong DB TRƯỚC khi gọi R2 headObject
+        User targetUser;
+        Order targetOrder = null;
         if (type == ReportType.USER_REPORT) {
-            // Tài khoản bị hạn chế không được gửi tố cáo USER mới
-            if (reporter.getStatus() != User.Status.ACTIVE) {
-                throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
-            }
-            if (request.orderId() != null) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-            }
-            if (request.reportedUserId() == null || request.reportedUserId() <= 0) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-            }
-            if (reporter.getId().equals(request.reportedUserId())) {
-                throw new BusinessException(ErrorCode.CANNOT_REPORT_SELF);
-            }
-            if (content == null && rawTokens.isEmpty()) {
-                throw new BusinessException(ErrorCode.REPORT_EVIDENCE_REQUIRED);
-            }
+            targetUser = validateAndResolveUserReportTarget(
+                    reporter,
+                    request,
+                    content,
+                    rawTokens,
+                    videoToken
+            );
         } else {
-            if (content == null) {
-                throw new BusinessException(ErrorCode.COMPLAINT_CONTENT_REQUIRED);
-            }
-            if (request.orderId() == null || request.orderId() <= 0) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-            }
+            OrderComplaintTarget target = validateAndResolveOrderComplaintTarget(
+                    reporter,
+                    request,
+                    content
+            );
+            targetOrder = target.order();
+            targetUser = target.reportedUser();
         }
 
-        // 3. Chỉ gọi R2 xác thực uploadToken sau khi các kiểm tra nhẹ và phân quyền đã đạt
+        // 4. Chỉ gọi R2 xác thực token ảnh & video sau khi kiểm tra nghiệp vụ và đối tượng đích đã đạt
         List<MediaService.ReportEvidenceTicket> tickets =
                 validateEvidenceTokens(rawTokens, currentUserId);
         List<String> evidenceKeys = tickets.stream()
                 .map(MediaService.ReportEvidenceTicket::destinationKey)
                 .toList();
+        MediaService.ReportEvidenceTicket videoTicket = videoToken == null
+                ? null
+                : mediaService.validateReportEvidenceVideoTicket(videoToken, currentUserId);
+        String evidenceVideoKey = videoTicket == null ? null : videoTicket.destinationKey();
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
                 .truncatedTo(ChronoUnit.MILLIS);
 
-        Report report;
-        if (type == ReportType.USER_REPORT) {
-            report = prepareUserReport(
-                    reporter,
-                    request,
-                    content,
-                    evidenceKeys,
-                    now
-            );
-        } else {
-            report = prepareOrderComplaint(
-                    reporter,
-                    request,
-                    content,
-                    evidenceKeys,
-                    now
-            );
-        }
+        Report report = type == ReportType.USER_REPORT
+                ? Report.userReport(reporter, targetUser, content, evidenceKeys, evidenceVideoKey, now)
+                : Report.orderComplaint(reporter, targetOrder, targetUser, content, evidenceKeys, evidenceVideoKey, now);
 
-        // 4. Lưu vào DB (bắt lỗi UNIQUE generated column khi 2 request gửi đồng thời)
+        // 5. Lưu vào DB (bắt lỗi UNIQUE generated column khi 2 request gửi đồng thời)
         try {
             report = reportRepository.saveAndFlush(report);
         } catch (DataIntegrityViolationException ex) {
@@ -171,12 +156,15 @@ public class ReportService {
             throw ex;
         }
 
-        // 5. Đưa ảnh từ staging sang thư mục chính thức sau khi DB đã chấp nhận bản ghi
+        // 6. Đưa ảnh và video (nếu có) từ staging sang thư mục chính thức sau khi DB đã chấp nhận bản ghi
         for (MediaService.ReportEvidenceTicket ticket : tickets) {
             mediaService.promoteReportEvidence(ticket);
         }
+        if (videoTicket != null) {
+            mediaService.promoteReportEvidenceVideo(videoTicket);
+        }
 
-        // 6. Gửi thông báo trong ứng dụng tới tất cả ADMIN đang hoạt động
+        // 7. Gửi thông báo trong ứng dụng tới tất cả ADMIN đang hoạt động
         boolean isOrderComplaint = type == ReportType.ORDER_COMPLAINT;
         List<User> activeAdmins = userRepository.findAllByRoleAndStatus(
                 User.Role.ADMIN,
@@ -193,12 +181,14 @@ public class ReportService {
         return toResponse(report, false);
     }
 
-    private Report prepareUserReport(
+    private record OrderComplaintTarget(Order order, User reportedUser) {}
+
+    private User validateAndResolveUserReportTarget(
             User reporter,
             CreateReportRequest request,
             String content,
-            List<String> evidenceKeys,
-            LocalDateTime now
+            List<String> rawTokens,
+            String videoToken
     ) {
         // Tài khoản bị hạn chế không được gửi tố cáo USER mới
         if (reporter.getStatus() != User.Status.ACTIVE) {
@@ -214,8 +204,8 @@ public class ReportService {
         if (reporter.getId().equals(request.reportedUserId())) {
             throw new BusinessException(ErrorCode.CANNOT_REPORT_SELF);
         }
-        // Phải có nội dung mô tả HOẶC ít nhất 1 ảnh chứng cứ
-        if (content == null && evidenceKeys.isEmpty()) {
+        // Phải có nội dung mô tả HOẶC ít nhất 1 ảnh HOẶC 1 video chứng cứ
+        if (content == null && rawTokens.isEmpty() && videoToken == null) {
             throw new BusinessException(ErrorCode.REPORT_EVIDENCE_REQUIRED);
         }
 
@@ -240,22 +230,20 @@ public class ReportService {
             throw new BusinessException(ErrorCode.REPORT_ALREADY_PENDING);
         }
 
-        return Report.userReport(reporter, reportedUser, content, evidenceKeys, now);
+        return reportedUser;
     }
 
-    private Report prepareOrderComplaint(
+    private OrderComplaintTarget validateAndResolveOrderComplaintTarget(
             User reporter,
             CreateReportRequest request,
-            String content,
-            List<String> evidenceKeys,
-            LocalDateTime now
+            String content
     ) {
         // ORDER_COMPLAINT bắt buộc có nội dung và orderId (cho phép cả tài khoản RESTRICTED)
-        if (request.orderId() == null || request.orderId() <= 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-        }
         if (content == null) {
             throw new BusinessException(ErrorCode.COMPLAINT_CONTENT_REQUIRED);
+        }
+        if (request.orderId() == null || request.orderId() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
         Order order = orderRepository.findById(request.orderId())
@@ -287,14 +275,7 @@ public class ReportService {
             throw new BusinessException(ErrorCode.REPORT_ALREADY_PENDING);
         }
 
-        return Report.orderComplaint(
-                reporter,
-                order,
-                reportedUser,
-                content,
-                evidenceKeys,
-                now
-        );
+        return new OrderComplaintTarget(order, reportedUser);
     }
 
     // =========================================================================
@@ -644,6 +625,10 @@ public class ReportService {
                 .filter(Objects::nonNull)
                 .toList();
 
+        String presignedVideo = mediaService.presignReportEvidenceVideoUrl(
+                report.getEvidenceVideoUrl()
+        );
+
         // Chỉ lộ ID quản trị viên xử lý trong màn ADMIN (nhất quán với ReturnRequestService)
         Long resolvedBy = isAdmin && report.getResolvedBy() != null
                 ? report.getResolvedBy().getId()
@@ -658,6 +643,7 @@ public class ReportService {
                 report.getOrder() == null ? null : report.getOrder().getId(),
                 report.getContent(),
                 presignedImages,
+                presignedVideo,
                 report.getResolutionAction(),
                 report.getResolutionReason(),
                 resolvedBy,
@@ -708,6 +694,14 @@ public class ReportService {
         } catch (IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_RESOLUTION_ACTION);
         }
+    }
+
+    private static String trimToNull(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String normalizeOptionalText(String raw, int maxLength) {

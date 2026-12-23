@@ -14,5 +14,14 @@ import java.util.List;
 public record SellerReturnResponseRequest(
         @NotBlank String action,
         @Size(max = 2000) String response,
-        @Size(max = 5) List<@NotNull @Valid EvidenceImage> evidenceImages
-) {}
+        @Size(max = 5) List<@NotNull @Valid EvidenceImage> evidenceImages,
+        String evidenceVideoUploadToken
+) {
+    public SellerReturnResponseRequest(
+            String action,
+            String response,
+            List<EvidenceImage> evidenceImages
+    ) {
+        this(action, response, evidenceImages, null);
+    }
+}

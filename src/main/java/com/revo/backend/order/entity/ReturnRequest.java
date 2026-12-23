@@ -34,6 +34,9 @@ public class ReturnRequest {
             columnDefinition = "json")
     private List<String> evidenceImages;
 
+    @Column(name = "evidence_video_url", length = 2048)
+    private String evidenceVideoUrl;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 32)
     private ReturnStatus status;
@@ -48,6 +51,9 @@ public class ReturnRequest {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "seller_evidence_images", columnDefinition = "json")
     private List<String> sellerEvidenceImages;
+
+    @Column(name = "seller_evidence_video_url", length = 2048)
+    private String sellerEvidenceVideoUrl;
 
     @Column(name = "seller_responded_at")
     private LocalDateTime sellerRespondedAt;
@@ -87,12 +93,25 @@ public class ReturnRequest {
             LocalDateTime now,
             long sellerResponseMinutes
     ) {
+        return create(order, buyer, reason, evidenceImages, null, now, sellerResponseMinutes);
+    }
+
+    public static ReturnRequest create(
+            Order order,
+            User buyer,
+            String reason,
+            List<String> evidenceImages,
+            String evidenceVideoUrl,
+            LocalDateTime now,
+            long sellerResponseMinutes
+    ) {
         ReturnRequest result = new ReturnRequest();
 
         result.order = order;
         result.buyer = buyer;
         result.reason = reason;
-        result.evidenceImages = List.copyOf(evidenceImages);
+        result.evidenceImages = evidenceImages == null ? List.of() : List.copyOf(evidenceImages);
+        result.evidenceVideoUrl = evidenceVideoUrl;
         result.status = ReturnStatus.PENDING_SELLER_RESPONSE;
         result.createdAt = now;
         result.sellerResponseDeadline = now.plusMinutes(sellerResponseMinutes);
@@ -118,6 +137,10 @@ public class ReturnRequest {
 
     public List<String> getEvidenceImages() {
         return evidenceImages;
+    }
+
+    public String getEvidenceVideoUrl() {
+        return evidenceVideoUrl;
     }
 
     public ReturnStatus getStatus() {
@@ -164,6 +187,10 @@ public class ReturnRequest {
         return sellerEvidenceImages;
     }
 
+    public String getSellerEvidenceVideoUrl() {
+        return sellerEvidenceVideoUrl;
+    }
+
     public LocalDateTime getSellerRespondedAt() {
         return sellerRespondedAt;
     }
@@ -195,6 +222,7 @@ public class ReturnRequest {
         this.sellerResponseAction = SellerReturnAction.AGREE;
         this.sellerResponse = note;
         this.sellerEvidenceImages = null;
+        this.sellerEvidenceVideoUrl = null;
         this.sellerRespondedAt = now;
         this.status = ReturnStatus.AWAITING_HANDOVER;
         this.returnDeadline = now.plusMinutes(handoverMinutes);
@@ -203,6 +231,15 @@ public class ReturnRequest {
     public void sellerDispute(
             String response,
             List<String> evidenceImages,
+            LocalDateTime now
+    ) {
+        sellerDispute(response, evidenceImages, null, now);
+    }
+
+    public void sellerDispute(
+            String response,
+            List<String> evidenceImages,
+            String evidenceVideoUrl,
             LocalDateTime now
     ) {
         if (status != ReturnStatus.PENDING_SELLER_RESPONSE
@@ -217,6 +254,7 @@ public class ReturnRequest {
         this.sellerEvidenceImages = evidenceImages == null
                 ? List.of()
                 : List.copyOf(evidenceImages);
+        this.sellerEvidenceVideoUrl = evidenceVideoUrl;
         this.sellerRespondedAt = now;
         this.status = ReturnStatus.PENDING;
     }
