@@ -356,6 +356,7 @@ CREATE TABLE `product_listings` (
   `video_url` varchar(2048) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
+  `pickup_address_line` varchar(255) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `status` varchar(24) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'AVAILABLE',
   `hidden_reason_type` varchar(16) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `is_admin_hidden` tinyint(1) NOT NULL DEFAULT '0',

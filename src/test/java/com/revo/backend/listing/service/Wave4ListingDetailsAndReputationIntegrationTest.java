@@ -415,16 +415,20 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         Long otherUserId = insertUser("USER", "Other " + tag, "rep_o_" + tag + "@test.local", uniquePhone("099"));
         Long categoryId = insertCategory("Cat " + tag);
 
-        // Tạo lịch sử đơn cho seller: 2 COMPLETED, 1 RETURNED, 1 SELLER_CANCEL_BEFORE_PICKUP -> 2/4 = 50.0%
+        // Tạo lịch sử đơn cho seller: 2 COMPLETED+SETTLED, 1 COMPLETED+HELD (chưa quyết toán - không cộng uy tín),
+        // 1 RETURNED, 1 SELLER_CANCEL_BEFORE_PICKUP -> 2/4 = 50.0%
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "COMPLETED", "SETTLED", null);
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "COMPLETED", "SETTLED", null);
+        insertHistoricalOrder(categoryId, sellerId, otherUserId, "COMPLETED", "HELD", null);
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "RETURNED", "REFUNDED", null);
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "CANCELED", "NO_COLLECTION", "SELLER_CANCEL_BEFORE_PICKUP");
 
-        // Tạo lịch sử đơn cho buyer1: 3 COMPLETED, 1 DELIVERY_FAILED -> 3/4 = 75.0%; buyer2 có 0 đơn
+        // Tạo lịch sử đơn cho buyer1: 3 COMPLETED+SETTLED, 1 COMPLETED+HELD (chưa quyết toán - không cộng uy tín),
+        // 1 DELIVERY_FAILED -> 3/4 = 75.0%; buyer2 có 0 đơn
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
+        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "HELD", null);
         insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "CANCELED", "NO_COLLECTION", "DELIVERY_FAILED");
 
         // Tạo bài đăng mới cho seller (niêm yết 2.500.000 để cả đề xuất 1.000.000 COD và 2.000.000 ONLINE đều <= giá niêm yết và ở trạng thái PENDING)
@@ -435,6 +439,9 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         ));
 
         ListingDetailResponse publicDetail = listingService.getDetail(String.valueOf(listing.id()), buyer1Id);
+        assertNull(publicDetail.pickupAddressLine());
+        assertNull(publicDetail.myPendingPurchaseRequestId());
+        assertNotNull(listing.pickupAddressLine());
         assertNotNull(publicDetail.seller().joinedAt());
         assertNotNull(publicDetail.seller().reputation());
         assertEquals(2L, publicDetail.seller().reputation().completedSalesCount());
@@ -453,6 +460,10 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                         "Buyer 1", "0912345678", "10 Lê Lợi", "Thành phố Hồ Chí Minh", "Phường Bến Thành"
                 )
         );
+        // Sau khi buyer1 gửi yêu cầu mua, B03 trả về myPendingPurchaseRequestId đúng bằng pr1Created.id()
+        ListingDetailResponse detailAfterPr1 = listingService.getDetail(String.valueOf(listing.id()), buyer1Id);
+        assertEquals(pr1Created.id(), detailAfterPr1.myPendingPurchaseRequestId());
+        assertNull(detailAfterPr1.pickupAddressLine());
         PurchaseRequestResponse pr2Created = purchaseRequestService.create(
                 buyer2Id,
                 new CreatePurchaseRequestRequest(
@@ -694,7 +705,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
             if (cancelCode != null) ps.setString(11, cancelCode); else ps.setNull(11, java.sql.Types.VARCHAR);
             setTs(ps, 12, isCanceled ? base.plusHours(1) : null);
             setTs(ps, 13, isCompleted || isReturned ? base.plusHours(2) : null);
-            setTs(ps, 14, isCompleted ? base.plusDays(4) : null);
+            setTs(ps, 14, "SETTLED".equals(codStatus) ? base.plusDays(4) : null);
             setTs(ps, 15, isReturned ? base.plusHours(4) : null);
             ps.setTimestamp(16, Timestamp.valueOf(base));
             ps.setTimestamp(17, Timestamp.valueOf(base));

@@ -62,6 +62,10 @@ public record CreateListingRequest(
         @Size(max = 100)
         String ward,
 
+        @NotBlank
+        @Size(max = 255)
+        String pickupAddressLine,
+
         @NotNull
         @Size(min = 1, max = 8)
         List<@NotNull @Valid ImageInput> images,
@@ -104,8 +108,50 @@ public record CreateListingRequest(
                 allowNegotiation,
                 province,
                 ward,
+                "100 Lê Lợi",
                 images,
                 null
+        );
+    }
+
+    public CreateListingRequest(
+            String title,
+            String description,
+            Long categoryId,
+            BigDecimal listedPrice,
+            ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            Boolean hasDefects,
+            String knownDefects,
+            Boolean allowNegotiation,
+            String province,
+            String ward,
+            List<ImageInput> images,
+            String videoUploadToken
+    ) {
+        this(
+                title,
+                description,
+                categoryId,
+                listedPrice,
+                itemCondition,
+                conditionGrade,
+                brand,
+                warrantyType,
+                warrantyUntil,
+                includedAccessories,
+                hasDefects,
+                knownDefects,
+                allowNegotiation,
+                province,
+                ward,
+                "100 Lê Lợi",
+                images,
+                videoUploadToken
         );
     }
 

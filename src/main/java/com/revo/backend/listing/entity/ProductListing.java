@@ -71,6 +71,9 @@ public class ProductListing {
     @Column(name = "ward", nullable = false, length = 100)
     private String ward;
 
+    @Column(name = "pickup_address_line", length = 255)
+    private String pickupAddressLine;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 24)
     private ListingStatus status;
@@ -120,6 +123,7 @@ public class ProductListing {
     public String getVideoUrl() { return videoUrl; }
     public String getProvince() { return province; }
     public String getWard() { return ward; }
+    public String getPickupAddressLine() { return pickupAddressLine; }
     public ListingStatus getStatus() { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 
@@ -160,6 +164,46 @@ public class ProductListing {
             String province,
             String ward
     ) {
+        return create(
+                seller,
+                category,
+                title,
+                description,
+                listedPrice,
+                itemCondition,
+                conditionGrade,
+                brand,
+                warrantyType,
+                warrantyUntil,
+                includedAccessories,
+                hasDefects,
+                knownDefects,
+                allowNegotiation,
+                province,
+                ward,
+                null
+        );
+    }
+
+    public static ProductListing create(
+            User seller,
+            Category category,
+            String title,
+            String description,
+            Long listedPrice,
+            ItemCondition itemCondition,
+            ConditionGrade conditionGrade,
+            String brand,
+            WarrantyType warrantyType,
+            LocalDate warrantyUntil,
+            String includedAccessories,
+            boolean hasDefects,
+            String knownDefects,
+            boolean allowNegotiation,
+            String province,
+            String ward,
+            String pickupAddressLine
+    ) {
         ProductListing listing = new ProductListing();
 
         listing.seller = seller;
@@ -178,6 +222,7 @@ public class ProductListing {
         listing.allowNegotiation = allowNegotiation;
         listing.province = province;
         listing.ward = ward;
+        listing.pickupAddressLine = pickupAddressLine;
 
         listing.status = ListingStatus.AVAILABLE;
         listing.hiddenReasonType = null;
@@ -220,6 +265,28 @@ public class ProductListing {
             String province,
             String ward
     ) {
+        applyEditablePatch(
+                title,
+                description,
+                category,
+                listedPrice,
+                itemCondition,
+                province,
+                ward,
+                null
+        );
+    }
+
+    public void applyEditablePatch(
+            String title,
+            String description,
+            Category category,
+            Long listedPrice,
+            ItemCondition itemCondition,
+            String province,
+            String ward,
+            String pickupAddressLine
+    ) {
         if (title != null) {
             this.title = title;
         }
@@ -246,6 +313,10 @@ public class ProductListing {
 
         if (ward != null) {
             this.ward = ward;
+        }
+
+        if (pickupAddressLine != null) {
+            this.pickupAddressLine = pickupAddressLine;
         }
     }
 

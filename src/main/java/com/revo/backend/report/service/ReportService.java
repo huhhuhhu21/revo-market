@@ -255,6 +255,12 @@ public class ReportService {
             // Trả 404 để không làm lộ sự tồn tại đơn hàng của người khác
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
+        if (!isBuyer) {
+            throw new BusinessException(
+                    ErrorCode.FORBIDDEN,
+                    "Chỉ người mua mới có quyền khiếu nại đơn hàng."
+            );
+        }
 
         // Nếu có truyền reportedUserId thì phải là bên còn lại của đơn hàng
         User reportedUser = null;

@@ -10,8 +10,19 @@ public record PublicUserProfileResponse(
         String fullName,
         String avatarUrl,
         OffsetDateTime joinedAt,
-        ReputationSummary reputation
+        ReputationSummary reputation,
+        String status,
+        boolean isRestricted
 ) {
+    public PublicUserProfileResponse(
+            Long id,
+            String fullName,
+            String avatarUrl,
+            OffsetDateTime joinedAt,
+            ReputationSummary reputation
+    ) {
+        this(id, fullName, avatarUrl, joinedAt, reputation, "ACTIVE", false);
+    }
     /**
      * Tổng hợp chỉ số uy tín công khai của người dùng theo 2 vai trò bán và mua.
      */

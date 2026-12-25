@@ -804,6 +804,12 @@ public class AuthService {
                         ErrorCode.UNAUTHORIZED
                 ));
 
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
+            );
+        }
+
         // Kiểm tra mật khẩu hiện tại.
         if (!passwordEncoder.matches(
                 request.currentPassword(),
@@ -928,15 +934,26 @@ public class AuthService {
                         ErrorCode.UNAUTHORIZED
                 ));
 
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
+            );
+        }
+
         if (user.getRole() != User.Role.USER) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        // Cho phép cả tài khoản ACTIVE và RESTRICTED xác minh SĐT hồ sơ; chỉ chặn tài khoản chưa xác minh email.
         if (!user.isEmailVerified()
                 || user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -957,7 +974,8 @@ public class AuthService {
 
         if (userRepository.existsByPhoneAndIdNot(phone, userId)) {
             throw new BusinessException(
-                    ErrorCode.CONTACT_ALREADY_USED
+                    ErrorCode.CONTACT_ALREADY_USED,
+                    "Số điện thoại đã được sử dụng."
             );
         }
 
@@ -1024,6 +1042,12 @@ public class AuthService {
                         ErrorCode.UNAUTHORIZED
                 ));
 
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
+            );
+        }
+
         if (user.getRole() != User.Role.USER) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
@@ -1032,6 +1056,12 @@ public class AuthService {
                 || user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -1091,7 +1121,8 @@ public class AuthService {
         // Kiểm tra lại xung đột SĐT ngay trước khi ghi để chống chiếm dụng SĐT đồng thời.
         if (userRepository.existsByPhoneAndIdNot(phone, userId)) {
             throw new BusinessException(
-                    ErrorCode.CONTACT_ALREADY_USED
+                    ErrorCode.CONTACT_ALREADY_USED,
+                    "Số điện thoại đã được sử dụng."
             );
         }
 
@@ -1103,7 +1134,8 @@ public class AuthService {
         } catch (DataIntegrityViolationException ex) {
             if (isPhoneUniqueConflict(ex)) {
                 throw new BusinessException(
-                        ErrorCode.CONTACT_ALREADY_USED
+                        ErrorCode.CONTACT_ALREADY_USED,
+                        "Số điện thoại đã được sử dụng."
                 );
             }
             throw ex;
@@ -1158,6 +1190,12 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNAUTHORIZED
                 ));
+
+        if (user.getStatus() == User.Status.RESTRICTED) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
+            );
+        }
 
         if (patch.has("fullName")) {
             JsonNode nameNode = patch.get("fullName");
@@ -1334,7 +1372,9 @@ public class AuthService {
                 user.getFullName(),
                 user.getAvatarUrl(),
                 user.getCreatedAt().atOffset(ZoneOffset.UTC),
-                reputation
+                reputation,
+                user.getStatus().name(),
+                user.getStatus() == User.Status.RESTRICTED
         );
     }
 

@@ -26,6 +26,7 @@ public record AdminListingDetailResponse(
         boolean allowNegotiation,
         String province,
         String ward,
+        String pickupAddressLine,
         List<ListingDetailResponse.ImageInfo> images,
         String videoUrl,
         ListingStatus status,

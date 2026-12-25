@@ -18,6 +18,7 @@ import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.repository.OrderRepository;
+import com.revo.backend.purchase.entity.PurchaseRequestStatus;
 import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import jakarta.persistence.EntityManager;
 import org.springframework.data.domain.*;
@@ -390,6 +391,22 @@ public class ListingService {
                         sellerCounts.buyerFaultCanceledCount()
                 ).seller();
 
+        // 8c. Kiểm tra người xem hiện tại có yêu cầu mua PENDING còn hạn trên bài này không.
+        Long myPendingPurchaseRequestId = null;
+        if (!isOwner
+                && viewerId != null
+                && listing.getStatus() == ListingStatus.AVAILABLE) {
+            List<Long> pendingIds = purchaseRequestRepository.findActivePendingIdsForBuyer(
+                    listingId,
+                    viewerId,
+                    PurchaseRequestStatus.PENDING,
+                    LocalDateTime.now(ZoneOffset.UTC)
+            );
+            if (!pendingIds.isEmpty()) {
+                myPendingPurchaseRequestId = pendingIds.get(0);
+            }
+        }
+
         // 9. Chuyển Entity sang DTO.
         return new ListingDetailResponse(
                 listing.getId(),
@@ -401,7 +418,9 @@ public class ListingService {
                         seller.getCreatedAt() == null
                                 ? null
                                 : seller.getCreatedAt().atOffset(ZoneOffset.UTC),
-                        sellerReputation
+                        sellerReputation,
+                        seller.getStatus().name(),
+                        seller.getStatus() == User.Status.RESTRICTED
                 ),
 
                 new ListingDetailResponse.CategoryInfo(
@@ -424,12 +443,15 @@ public class ListingService {
                 listing.isAllowNegotiation(),
                 listing.getProvince(),
                 listing.getWard(),
+                (isOwner || isActiveAdmin) ? listing.getPickupAddressLine() : null,
                 listing.getStatus(),
                 images,
                 mediaService.presignVideoUrl(listing.getVideoUrl()),
 
                 listing.getCreatedAt().atOffset(ZoneOffset.UTC),
                 listing.getUpdatedAt().atOffset(ZoneOffset.UTC),
+
+                myPendingPurchaseRequestId,
 
                 isOwner ? listing.getHiddenReasonType() : null,
                 isOwner ? listing.isAdminHidden() : null,
@@ -707,6 +729,11 @@ public class ListingService {
         String province = canonicalWard.getProvince();
         String ward = canonicalWard.getName();
 
+        String pickupAddressLine = trimToNull(request.pickupAddressLine());
+        if (pickupAddressLine == null || pickupAddressLine.length() > 255) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
         // 5. Kiểm tra danh sách ảnh và thứ tự.
         List<CreateListingRequest.ImageInput> images =
                 new ArrayList<>(request.images());
@@ -785,7 +812,8 @@ public class ListingService {
                 knownDefects,
                 allowNegotiation,
                 province,
-                ward
+                ward,
+                pickupAddressLine
         );
         if (videoTicket != null) {
             listing.updateVideoUrl(videoTicket.destinationKey());
@@ -936,6 +964,7 @@ public class ListingService {
         }
         String patchedProvince = patchText(patch, "province", 100);
         String patchedWard = patchText(patch, "ward", 100);
+        String patchedPickupAddressLine = patchText(patch, "pickupAddressLine", 255);
 
         String province = null;
         String ward = null;
@@ -1115,7 +1144,8 @@ public class ListingService {
                 price,
                 condition,
                 province,
-                ward
+                ward,
+                patchedPickupAddressLine
         );
         listing.applyDetailFields(
                 effectiveGrade,
@@ -1250,6 +1280,7 @@ public class ListingService {
                 "allowNegotiation",
                 "province",
                 "ward",
+                "pickupAddressLine",
                 "images",
                 "videoUploadToken"
         );

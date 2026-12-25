@@ -36,11 +36,18 @@ public record ListingDetailResponse(
         boolean allowNegotiation,
         String province,
         String ward,
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        String pickupAddressLine,
+
         ListingStatus status,
         List<ImageInfo> images,
         String videoUrl,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Long myPendingPurchaseRequestId,
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
         String hiddenReasonType,
@@ -75,8 +82,20 @@ public record ListingDetailResponse(
             String fullName,
             String avatarUrl,
             OffsetDateTime joinedAt,
-            PublicUserProfileResponse.SellerReputation reputation
-    ) {}
+            PublicUserProfileResponse.SellerReputation reputation,
+            String status,
+            boolean isRestricted
+    ) {
+        public SellerInfo(
+                Long id,
+                String fullName,
+                String avatarUrl,
+                OffsetDateTime joinedAt,
+                PublicUserProfileResponse.SellerReputation reputation
+        ) {
+            this(id, fullName, avatarUrl, joinedAt, reputation, "ACTIVE", false);
+        }
+    }
 
     public record CategoryInfo(
             Long id,

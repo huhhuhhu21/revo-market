@@ -250,6 +250,7 @@ public class AdminListingModerationService {
                 listing.isAllowNegotiation(),
                 listing.getProvince(),
                 listing.getWard(),
+                listing.getPickupAddressLine(),
                 images,
                 mediaService.presignVideoUrl(listing.getVideoUrl()),
                 listing.getStatus(),

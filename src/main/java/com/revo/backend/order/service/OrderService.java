@@ -85,7 +85,9 @@ public class OrderService {
 
     private record OrderUiConditions(
             boolean activeReturn,
-            boolean cancelRequested
+            boolean cancelRequested,
+            Long returnRequestId,
+            String returnStatus
     ) {}
 
     @Transactional(readOnly = true)
@@ -208,7 +210,10 @@ public class OrderService {
                             order.getUpdatedAt().atOffset(ZoneOffset.UTC),
                             canPay,
                             canCancel,
-                            canConfirmCompletion
+                            canConfirmCompletion,
+                            condition.returnRequestId(),
+                            condition.returnStatus(),
+                            condition.cancelRequested()
                     )
             );
         }
@@ -303,11 +308,20 @@ public class OrderService {
 
                 Long orderId = ((Number) row[0]).longValue();
 
+                Long returnRequestId = (row.length > 3 && row[3] instanceof Number n)
+                        ? n.longValue()
+                        : null;
+                String returnStatus = (row.length > 4 && row[4] != null)
+                        ? String.valueOf(row[4])
+                        : null;
+
                 result.put(
                         orderId,
                         new OrderUiConditions(
                                 sqlTrue(row[1]),
-                                sqlTrue(row[2])
+                                sqlTrue(row[2]),
+                                returnRequestId,
+                                returnStatus
                         )
                 );
             }

@@ -25,5 +25,51 @@ public record OrderCardResponse(
         OffsetDateTime updatedAt,
         boolean canPay,
         boolean canCancel,
-        boolean canConfirmCompletion
-) {}
+        boolean canConfirmCompletion,
+        Long returnRequestId,
+        String returnStatus,
+        boolean hasCancellationPending
+) {
+    public OrderCardResponse(
+            Long id,
+            PurchaseRequestResponse.ListingRef listing,
+            String roleInOrder,
+            Long transactionPrice,
+            Long shippingFee,
+            Long codAmount,
+            BigDecimal platformFeeRate,
+            Long platformFeeAmount,
+            Long sellerPayoutAmount,
+            PaymentMethod paymentMethod,
+            OrderStatus status,
+            CodStatus codStatus,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            boolean canPay,
+            boolean canCancel,
+            boolean canConfirmCompletion
+    ) {
+        this(
+                id,
+                listing,
+                roleInOrder,
+                transactionPrice,
+                shippingFee,
+                codAmount,
+                platformFeeRate,
+                platformFeeAmount,
+                sellerPayoutAmount,
+                paymentMethod,
+                status,
+                codStatus,
+                createdAt,
+                updatedAt,
+                canPay,
+                canCancel,
+                canConfirmCompletion,
+                null,
+                null,
+                false
+        );
+    }
+}

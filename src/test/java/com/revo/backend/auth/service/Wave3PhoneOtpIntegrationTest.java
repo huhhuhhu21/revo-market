@@ -300,12 +300,13 @@ class Wave3PhoneOtpIntegrationTest {
                 () -> authService.verifyPhoneOtp(userAId, new VerifyPhoneOtpRequest(contestedPhone, otpA))
         );
         assertEquals(ErrorCode.CONTACT_ALREADY_USED, conflictEx.getErrorCode());
+        assertEquals("Số điện thoại đã được sử dụng.", conflictEx.getMessage());
         assertEquals(HttpStatus.CONFLICT, conflictEx.getErrorCode().getHttpStatus());
     }
 
     @Test
     @Transactional
-    void a11RejectsPhoneFieldAndRestrictedUserCanStillVerifyPhone() {
+    void a11RejectsPhoneFieldAndRestrictedUserCannotEditProfileOrVerifyPhone() {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         String hash = passwordEncoder.encode("Password123!");
         Long restrictedUserId = insertUser("USER", "RESTRICTED", 1, null, 0, "Res " + tag, "res_" + tag + "@test.local", hash);
@@ -318,14 +319,32 @@ class Wave3PhoneOtpIntegrationTest {
         assertEquals(ErrorCode.VALIDATION_ERROR, a11Ex.getErrorCode());
         assertEquals(HttpStatus.BAD_REQUEST, a11Ex.getErrorCode().getHttpStatus());
 
-        // Tài khoản RESTRICTED vẫn xác minh được SĐT hồ sơ qua A12 -> A13
-        String phone = uniquePhone("095");
-        authService.sendPhoneOtp(restrictedUserId, new SendPhoneOtpRequest(phone));
-        String otp = captureLastOtpAndAssertMailpitAddress(phone);
+        // Tài khoản RESTRICTED bị chặn chỉnh sửa hồ sơ cá nhân với 403 ACCOUNT_RESTRICTED
+        BusinessException restrictedEditEx = assertThrows(
+                BusinessException.class,
+                () -> authService.updateMyProfile(restrictedUserId, jsonMapper.readTree("{\"fullName\":\"Tên Mới\"}"))
+        );
+        assertEquals(ErrorCode.ACCOUNT_RESTRICTED, restrictedEditEx.getErrorCode());
+        assertEquals(HttpStatus.FORBIDDEN, restrictedEditEx.getErrorCode().getHttpStatus());
 
-        PrivateUserResponse profile = authService.verifyPhoneOtp(restrictedUserId, new VerifyPhoneOtpRequest(phone, otp));
-        assertEquals(phone, profile.phone());
-        assertTrue(profile.phoneVerified());
+        // Tài khoản RESTRICTED cũng bị chặn gửi/xác minh OTP SĐT
+        String phone = uniquePhone("095");
+        BusinessException restrictedSendEx = assertThrows(
+                BusinessException.class,
+                () -> authService.sendPhoneOtp(restrictedUserId, new SendPhoneOtpRequest(phone))
+        );
+        assertEquals(ErrorCode.ACCOUNT_RESTRICTED, restrictedSendEx.getErrorCode());
+
+        BusinessException restrictedVerifyEx = assertThrows(
+                BusinessException.class,
+                () -> authService.verifyPhoneOtp(restrictedUserId, new VerifyPhoneOtpRequest(phone, "123456"))
+        );
+        assertEquals(ErrorCode.ACCOUNT_RESTRICTED, restrictedVerifyEx.getErrorCode());
+
+        // Hồ sơ công khai của tài khoản RESTRICTED hiển thị rõ trạng thái bị hạn chế
+        PublicUserProfileResponse publicProfile = authService.getPublicProfile(restrictedUserId);
+        assertEquals("RESTRICTED", publicProfile.status());
+        assertTrue(publicProfile.isRestricted());
     }
 
     /**

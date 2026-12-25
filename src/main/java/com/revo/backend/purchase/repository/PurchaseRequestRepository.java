@@ -41,6 +41,22 @@ public interface PurchaseRequestRepository
             @Param("buyerId") Long buyerId
     );
 
+    @Query("""
+            SELECT p.id
+            FROM PurchaseRequest p
+            WHERE p.listing.id = :listingId
+              AND p.buyer.id = :buyerId
+              AND p.status = :pendingStatus
+              AND p.expiresAt >= :now
+            ORDER BY p.id DESC
+            """)
+    List<Long> findActivePendingIdsForBuyer(
+            @Param("listingId") Long listingId,
+            @Param("buyerId") Long buyerId,
+            @Param("pendingStatus") PurchaseRequestStatus pendingStatus,
+            @Param("now") LocalDateTime now
+    );
+
     // Tự rút yêu cầu trả giá cũ của chính người mua khi chuyển sang mua ngay đúng giá (C01 ONLINE).
     @Modifying(flushAutomatically = true)
     @Query(value = """
