@@ -1,6 +1,6 @@
 package com.revo.backend.category.repository;
 
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import com.revo.backend.category.entity.Category;
 import jakarta.persistence.LockModeType;
 import java.util.List;

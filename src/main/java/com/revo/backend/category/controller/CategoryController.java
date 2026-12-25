@@ -1,6 +1,6 @@
 package com.revo.backend.category.controller;
 
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import com.revo.backend.category.dto.CategoryListResponse;
 import com.revo.backend.category.entity.Category;
 import com.revo.backend.category.repository.CategoryRepository;

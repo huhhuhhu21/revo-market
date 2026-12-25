@@ -2,7 +2,7 @@ package com.revo.backend.category.service;
 
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.UserRepository;
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import com.revo.backend.category.dto.AdminCategoryPageResponse;
 import com.revo.backend.category.dto.AdminCategoryResponse;
 import com.revo.backend.category.dto.CreateCategoryRequest;

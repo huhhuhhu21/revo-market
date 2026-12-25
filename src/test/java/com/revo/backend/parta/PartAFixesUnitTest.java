@@ -8,7 +8,7 @@ import com.revo.backend.auth.entity.User;
 import com.revo.backend.auth.repository.AccountRestrictionRepository;
 import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.auth.service.AdminRestrictionService;
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import com.revo.backend.category.entity.Category;
 import com.revo.backend.category.repository.CategoryRepository;
 import com.revo.backend.common.exception.BusinessException;

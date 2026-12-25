@@ -1,6 +1,6 @@
 package com.revo.backend.category.dto;
 
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import java.time.OffsetDateTime;
 
 public record AdminCategoryResponse(

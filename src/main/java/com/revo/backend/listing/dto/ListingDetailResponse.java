@@ -2,7 +2,7 @@ package com.revo.backend.listing.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.revo.backend.auth.dto.PublicUserProfileResponse;
-import com.revo.backend.category.CategoryStatus;
+import com.revo.backend.category.entity.CategoryStatus;
 import com.revo.backend.listing.entity.ConditionGrade;
 import com.revo.backend.listing.entity.ItemCondition;
 import com.revo.backend.listing.entity.ListingStatus;
