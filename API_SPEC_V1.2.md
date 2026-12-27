@@ -1,7 +1,7 @@
 # REVO — TÀI LIỆU ĐẶC TẢ REST API & WEBSOCKET THỐNG NHẤT (V1.2)
 
-**Phiên bản:** 1.2 (Đồng bộ 100% với SRS V1.4 & mã nguồn Backend Spring Boot 4.1.2 / Java 25 sau Đợt 1–7)  
-**Ngày cập nhật:** 23/12/2026  
+**Phiên bản:** 1.2.2 (Đồng bộ 100% với SRS V1.4.2 & mã nguồn Backend Spring Boot 4.1.2 / Java 25 sau Đợt 1–9)  
+**Ngày cập nhật:** 25/12/2026  
 **Nền tảng:** Flutter Android · Spring Boot 4.1.2 (Java 25, Hibernate 7, Jackson 3 `tools.jackson.*`) · MySQL 8 (17 bảng, UTC) · Cloudflare R2 · VNPay Sandbox · DeepSeek AI (`deepseek-flash`) · Mailpit  
 **Base URL REST:** `/api/v1`  
 **WebSocket Endpoint:** `/ws/chat`  
@@ -18,6 +18,7 @@
 | **V1.1** | 13/12/2026 | Thêm Nhóm L (`L01–L02`), ràng buộc 102 phường/xã TP.HCM, phí giao hàng & phí sàn theo bậc giá có trần, chỉ số uy tín công khai `A14`, doanh thu sàn `G04`, 169 mã `ErrorCode` (76 REST + 1 WS). |
 | **V1.1.1** | 15/12/2026 | Thêm `D04b POST /api/v1/admin/orders/{orderId}/pickup-failed` (`cancel_code = PICKUP_FAILED`, tổng 9 giá trị), nâng tổng lên 77 REST + 1 WS. |
 | **V1.2.1** | 23/12/2026 | **Bổ sung Video (<30 giây, tối đa 30 MB) cho 3 luồng & Sửa lỗi đồng nhất (+1 REST → 84 REST + 1 WS, 181 mã `ErrorCode`):**<br>- **Media Video (`B06b POST /api/v1/media/videos`):** Hỗ trợ MP4/MOV/WebM kiểm tra magic bytes & thời lượng `< 30s` thuần Java (không dùng FFmpeg/JAVE), streaming ra file tạm (tối đa 30 MB), timeout R2 riêng 30s/60s, Presigned GET URL 30 phút. Chỉ hỗ trợ 3 `purpose`: `LISTING_VIDEO` (`USER ACTIVE`), `RETURN_EVIDENCE_VIDEO` & `REPORT_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`). **Chat (`F01–F03`) không cho phép gửi video** (`CHAT_VIDEO` bị từ chối `400 VALIDATION_ERROR`).<br>- **Tích hợp 3 luồng:** Bài đăng (`B07`/`B08`/`B03`/`E10`: `videoUploadToken`/`videoUrl`, dọn video cũ best-effort sau commit); Trả hàng & Phản biện (`D01` nhận ≥1 ảnh hoặc 1 video, `D01b AGREE` cấm video, `D01b DISPUTE` tùy chọn 0–1 video, `D02`/`D07` trả `evidenceVideoUrl`/`sellerEvidenceVideoUrl`); Báo cáo/Khiếu nại (`E01–E04`: `evidenceVideoUploadToken`/`evidenceVideoUrl`, `USER_REPORT` chấp nhận chỉ video).<br>- **Sửa lỗi đồng nhất:** `C10` (`IN_TRANSIT`) chỉ coi là idempotent retry khi `actor_type == "BUYER"`; `E01` gộp kiểm tra trùng và đẩy xác thực R2 sau kiểm tra nghiệp vụ DB; `B08`/`B09` kiểm tra chặt `listingId` (`[0-9]+`); `B13` hạ `listedPrice`/`itemCondition` sai định dạng từ AI về `null` kèm `warnings` thay vì `503`; `GlobalExceptionHandler` ánh xạ lỗi multipart trên `/api/v1/media/videos` về `VIDEO_TOO_LARGE` (`413`) và `INVALID_VIDEO` (`400`); thêm `VIDEO_TOO_LONG` (`422`). |
+| **V1.2.2** | 25/12/2026 | **Đợt 9 — Đồng bộ hoàn thiện nghiệp vụ & UX (84 REST + 1 WS, 181 mã `ErrorCode`):**<br>- **Tài khoản `RESTRICTED` & SĐT OTP (`A09`, `A11`, `A12`, `A13`, `A14`, `B03`):** Chặn `RESTRICTED` sửa hồ sơ (`A11`), đổi mật khẩu (`A09`) và gửi/xác thực OTP SĐT (`A12–A13`) bằng `403 ACCOUNT_RESTRICTED`; thông điệp trùng SĐT trên `A12`/`A13` trả `"Số điện thoại đã được sử dụng."`; bổ sung `status` và `isRestricted` vào `A14` (`PublicUserProfileResponse`) và `B03` (`SellerInfo`).<br>- **Bài đăng (`B03`, `B07`, `B08`, `E10`):** Bổ sung `pickupAddressLine` (bắt buộc ở `B07`, ≤255 ký tự, không qua `ContactLeakFilter`; `B03` chỉ trả cho chủ bài và `ADMIN ACTIVE`, `E10` trả đầy đủ); bổ sung `myPendingPurchaseRequestId` trên `B03`.<br>- **Uy tín, Đơn hàng & Khiếu nại (`A14`, `C08`, `D03`, `E01`):** `completedSalesCount` và `completedPurchasesCount` chỉ tính đơn **`COMPLETED` VÀ `SETTLED`**; `C08` (`OrderCardResponse`) thêm `returnRequestId`, `returnStatus`, `hasCancellationPending`; `D03` (`GET /admin/orders`) hỗ trợ lọc `status=CANCEL_PENDING`; `E01` (`ORDER_COMPLAINT`) chỉ cho phép người mua (`403 FORBIDDEN` nếu người bán gửi).<br>- **Lọc Chat (`F03`):** Chuyển từ chặn cứng `422 CONTACT_INFO_NOT_ALLOWED` sang tự động che (`ContactLeakFilter.mask`) thành `***` và gửi bình thường (`201 Created`). |
 
 ---
 
@@ -49,11 +50,11 @@
 | 01 | A06 | `POST` | `/auth/logout` | AUTH |
 | 01 | A07 | `POST` | `/auth/password/forgot` | PUBLIC |
 | 01 | A08 | `POST` | `/auth/password/reset` | PUBLIC |
-| 01 | A09 | `PATCH` | `/users/me/password` | AUTH |
+| 01 | A09 | `PATCH` | `/users/me/password` | AUTH (`ACTIVE`) |
 | 01 | A10 | `GET` | `/users/me` | AUTH |
-| 01 | A11 | `PATCH` | `/users/me` | AUTH |
-| **01** | **A12** | **`POST`** | **`/users/me/phone/send-otp`** | **USER (ACTIVE & RESTRICTED)** |
-| **01** | **A13** | **`POST`** | **`/users/me/phone/verify-otp`** | **USER (ACTIVE & RESTRICTED)** |
+| 01 | A11 | `PATCH` | `/users/me` | AUTH (`ACTIVE`) |
+| **01** | **A12** | **`POST`** | **`/users/me/phone/send-otp`** | **USER ACTIVE** |
+| **01** | **A13** | **`POST`** | **`/users/me/phone/verify-otp`** | **USER ACTIVE** |
 | 01 | A14 | `GET` | `/users/{userId}/public-profile` | PUBLIC |
 | **01** | **U01** | **`GET`** | **`/users/me/statistics`** | **USER (ACTIVE & RESTRICTED)** |
 | 02 | B01 | `GET` | `/categories` | PUBLIC |
@@ -101,7 +102,7 @@
 | 04 | D09 | `POST` | `/admin/returns/{returnId}/reject` | ADMIN ACTIVE |
 | 04 | D10 | `POST` | `/admin/returns/{returnId}/handover` | ADMIN ACTIVE |
 | 04 | D11 | `POST` | `/admin/returns/{returnId}/receipt` | ADMIN ACTIVE |
-| 05 | E01 | `POST` | `/reports` | USER (`RESTRICTED` chỉ `ORDER_COMPLAINT`) |
+| 05 | E01 | `POST` | `/reports` | USER (`ORDER_COMPLAINT` chỉ Buyer; `RESTRICTED` chỉ `ORDER_COMPLAINT`) |
 | 05 | E02 | `GET` | `/reports/mine` | USER |
 | 05 | E03 | `GET` | `/reports/{reportId}` | Người gửi / ADMIN |
 | 05 | E04 | `GET` | `/admin/reports` | ADMIN ACTIVE |
@@ -151,7 +152,7 @@
     }
   }
   ```
-- **A05–A09 (`/auth/refresh`, `/logout`, `/password/forgot`, `/password/reset`, `/users/me/password`):** Giữ nguyên V1.1 (`A05` trả kèm `user.phoneVerified`; `logout`/đổi/đặt lại mật khẩu ngắt WebSocket mã `1008`).
+- **A05–A09 (`/auth/refresh`, `/logout`, `/password/forgot`, `/password/reset`, `/users/me/password`):** Giữ nguyên V1.1 (`A05` trả kèm `user.phoneVerified`; `A09` chặn tài khoản `RESTRICTED` bằng `403 ACCOUNT_RESTRICTED`; `logout`/đổi/đặt lại mật khẩu ngắt WebSocket mã `1008`).
 - **A10 `GET /users/me` (`200 OK`):** Trả `PrivateUserResponse` (bổ sung `phoneVerified` ngay sau `emailVerified`):
   ```json
   {
@@ -171,8 +172,8 @@
     "updatedAt": "2026-12-23T07:05:00Z"
   }
   ```
-- **A11 `PATCH /users/me` (`200 OK`):** JSON patch whitelist gồm `fullName`, `avatarUrl`, `addressLine`, `province`, `ward`. **Đã loại bỏ `"phone"`** (gửi `"phone"` trả `400 VALIDATION_ERROR`; phải đổi/xác minh qua `A12–A13`). Kiểm tra địa giới 102 phường/xã TP.HCM khi patch chứa `province` hoặc `ward`.
-- **A12 `POST /users/me/phone/send-otp` (`202 Accepted`, `USER ACTIVE` & `RESTRICTED`) *(Mới V1.2)*:**
+- **A11 `PATCH /users/me` (`200 OK`, `ACTIVE`):** JSON patch whitelist gồm `fullName`, `avatarUrl`, `addressLine`, `province`, `ward`. **Đã loại bỏ `"phone"`** (gửi `"phone"` trả `400 VALIDATION_ERROR`; phải đổi/xác minh qua `A12–A13`). Tài khoản `RESTRICTED` bị chặn bằng `403 ACCOUNT_RESTRICTED`. Kiểm tra địa giới 102 phường/xã TP.HCM khi patch chứa `province` hoặc `ward`.
+- **A12 `POST /users/me/phone/send-otp` (`202 Accepted`, `USER ACTIVE`) *(Cập nhật V1.2.2)*:**
   - Body `SendPhoneOtpRequest`: `{ "phone": "0912345678" }` (định dạng `0[0-9]{9}` hoặc `+84[0-9]{9}`).
   - Gửi OTP 6 chữ số qua `MailpitSmsOtpSender` tới hộp thư giả lập `sms.<phone-khong-dau-cong>@revo.local` (hiệu lực 300s, cooldown 60s). Không ghi sớm `users.phone` để chống chiếm dụng SĐT.
   - Response `SendPhoneOtpResponse`:
@@ -186,12 +187,12 @@
       }
     }
     ```
-  - Mã lỗi: `400 VALIDATION_ERROR`, `403 FORBIDDEN` (ADMIN), `403 ACCOUNT_NOT_VERIFIED`, `409 PHONE_ALREADY_VERIFIED`, `409 CONTACT_ALREADY_USED`, `429 OTP_RESEND_TOO_SOON`, `503 OTP_DELIVERY_UNAVAILABLE`.
-- **A13 `POST /users/me/phone/verify-otp` (`200 OK`, `USER ACTIVE` & `RESTRICTED`) *(Mới V1.2)*:**
+  - Mã lỗi: `400 VALIDATION_ERROR`, `403 FORBIDDEN` (ADMIN), `403 ACCOUNT_NOT_VERIFIED`, `403 ACCOUNT_RESTRICTED`, `409 PHONE_ALREADY_VERIFIED`, `409 CONTACT_ALREADY_USED` (thông điệp `"Số điện thoại đã được sử dụng."`), `429 OTP_RESEND_TOO_SOON`, `503 OTP_DELIVERY_UNAVAILABLE`.
+- **A13 `POST /users/me/phone/verify-otp` (`200 OK`, `USER ACTIVE`) *(Cập nhật V1.2.2)*:**
   - Body `VerifyPhoneOtpRequest`: `{ "phone": "0912345678", "otp": "123456" }`.
   - Xác thực `target_otp == phone`, đối chiếu `code_hash`, kiểm tra lại xung đột SĐT, cập nhật `users.phone` và `phone_verified = true`, trả `PrivateUserResponse`.
-  - Mã lỗi: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `403 ACCOUNT_NOT_VERIFIED`, `409 CONTACT_ALREADY_USED`, `422 OTP_INVALID`/`OTP_EXPIRED`/`OTP_ALREADY_USED`, `429 OTP_ATTEMPTS_EXCEEDED` (vẫn persist `failed_attempts`).
-- **A14 `GET /users/{userId}/public-profile` (`200 OK`):** Trả `PublicUserProfileResponse` (KHÔNG chứa `phoneVerified`). `buyerFaultCanceledCount` gồm `BUYER_CANCEL_BEFORE_PICKUP`, `DELIVERY_FAILED`, `BUYER_CANCEL_IN_TRANSIT`, `PAYMENT_EXPIRED`; `sellerFaultCanceledCount` gồm `SELLER_CANCEL_BEFORE_PICKUP`, `PICKUP_EXPIRED`, `PICKUP_FAILED`.
+  - Mã lỗi: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `403 ACCOUNT_NOT_VERIFIED`, `403 ACCOUNT_RESTRICTED`, `409 CONTACT_ALREADY_USED` (thông điệp `"Số điện thoại đã được sử dụng."`), `422 OTP_INVALID`/`OTP_EXPIRED`/`OTP_ALREADY_USED`, `429 OTP_ATTEMPTS_EXCEEDED` (vẫn persist `failed_attempts`).
+- **A14 `GET /users/{userId}/public-profile` (`200 OK`):** Trả `PublicUserProfileResponse` (KHÔNG chứa `phoneVerified`), bổ sung `status` (`"ACTIVE"` | `"RESTRICTED"`) và `isRestricted` (`boolean`). Cả `completedSalesCount` và `completedPurchasesCount` chỉ tính đơn **`COMPLETED` AND `SETTLED`**; `buyerFaultCanceledCount` gồm `BUYER_CANCEL_BEFORE_PICKUP`, `DELIVERY_FAILED`, `BUYER_CANCEL_IN_TRANSIT`, `PAYMENT_EXPIRED`; `sellerFaultCanceledCount` gồm `SELLER_CANCEL_BEFORE_PICKUP`, `PICKUP_EXPIRED`, `PICKUP_FAILED`.
 - **U01 `GET /users/me/statistics` (`200 OK`, `USER ACTIVE` & `RESTRICTED`) *(Mới V1.2)*:**
   - Chặn chưa đăng nhập (`401 UNAUTHORIZED`), chặn `ADMIN` (`403 FORBIDDEN`), chặn chưa xác minh email (`403 ACCOUNT_NOT_VERIFIED`).
   - Query: `period` (mặc định `ALL`; chỉ chấp nhận `ALL`, `7D`, `30D`, `THIS_MONTH`, không phân biệt hoa/thường; sai → `400 INVALID_FILTER`).
@@ -238,7 +239,7 @@
 
 - **B01 `GET /categories` (`200 OK`):** Giữ nguyên V1.1.
 - **B02 `GET /listings` (`200 OK`):** Query `q` tìm kiếm trên `title`, `description` và **`brand`**. Mỗi `ListingCard` bổ sung 3 trường gọn: `conditionGrade`, `brand`, `allowNegotiation`.
-- **B03 `GET /listings/{listingId}` (`200 OK`):** `ListingDetailResponse` bổ sung đủ 8 trường mô tả chi tiết và mở rộng `seller` thêm `joinedAt` + `reputation` (`SellerReputation`, KHÔNG chứa `phoneVerified`):
+- **B03 `GET /listings/{listingId}` (`200 OK`):** `ListingDetailResponse` bổ sung đủ 8 trường mô tả chi tiết, `pickupAddressLine` (`@JsonInclude(NON_NULL)` — **chỉ trả cho chủ bài hoặc `ADMIN ACTIVE`**, ẩn với người xem công khai), `myPendingPurchaseRequestId` (`@JsonInclude(NON_NULL)` — ID yêu cầu mua `PENDING` còn hạn của người xem hiện tại trên bài `AVAILABLE`, nếu có), và mở rộng `seller` thêm `joinedAt`, `reputation` (`SellerReputation`, KHÔNG chứa `phoneVerified`), `status`, `isRestricted`:
   ```json
   {
     "id": 15,
@@ -252,7 +253,9 @@
         "returnedSalesCount": 0,
         "sellerFaultCanceledCount": 0,
         "fulfillmentRate": 100.0
-      }
+      },
+      "status": "ACTIVE",
+      "isRestricted": false
     },
     "category": { "id": 1, "name": "Điện tử", "status": "ACTIVE" },
     "title": "Tai nghe Sony WH-1000XM5",
@@ -269,14 +272,16 @@
     "allowNegotiation": true,
     "province": "Thành phố Hồ Chí Minh",
     "ward": "Phường Bến Thành",
+    "pickupAddressLine": "123 Lê Lợi",
     "status": "AVAILABLE",
     "images": [{ "id": 101, "url": "https://...", "sortOrder": 1 }],
     "videoUrl": "https://...",
     "createdAt": "2026-12-13T07:10:00Z",
-    "updatedAt": "2026-12-23T07:10:00Z"
+    "updatedAt": "2026-12-23T07:10:00Z",
+    "myPendingPurchaseRequestId": 42
   }
   ```
-  *(9 trường quản lý chủ bài gắn `@JsonInclude(NON_NULL)` chỉ xuất hiện khi người xem là chủ bài; `lockReason` yêu cầu xác minh SĐT dùng `"Vui lòng xác minh số điện thoại liên hệ."`.)*
+  *(9 trường quản lý chủ bài, `pickupAddressLine` và `myPendingPurchaseRequestId` gắn `@JsonInclude(NON_NULL)`: `pickupAddressLine` chỉ trả khi người xem là chủ bài hoặc `ADMIN ACTIVE`; `myPendingPurchaseRequestId` chỉ trả khi người mua đang đăng nhập có yêu cầu `PENDING` còn hạn trên bài `AVAILABLE`; `lockReason` yêu cầu xác minh SĐT dùng `"Vui lòng xác minh số điện thoại liên hệ."`.)*
 - **B04 `GET /users/me/listings` (`200 OK`, chỉ `USER`):** Mỗi `OwnerListingCard` bổ sung `conditionGrade`, `brand`, `allowNegotiation`.
 - **B05 `GET /users/{userId}/listings` (`200 OK`):** Mỗi `ListingCard` bổ sung `conditionGrade`, `brand`, `allowNegotiation`.
 - **B06 `POST /media/images` (`201 Created`):**
@@ -287,8 +292,8 @@
   - Hỗ trợ đúng **3 giá trị `purpose`**: `LISTING_VIDEO` (chỉ `USER ACTIVE`), `RETURN_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`), `REPORT_EVIDENCE_VIDEO` (`USER ACTIVE` & `RESTRICTED`). **Chat không hỗ trợ gửi video** (gửi `CHAT_VIDEO` trả `400 VALIDATION_ERROR`).
   - Ràng buộc kỹ thuật: tối đa **30 MB** (`app.media.video.max-bytes=31457280`), thời lượng bắt buộc **`< 30 giây`** (`app.media.video.max-duration-seconds=30`), kiểm tra magic bytes & thời lượng MP4 (`video/mp4`), MOV (`video/quicktime`), WebM (`video/webm`) bằng Java thuần; trả `MediaUploadResponse` kèm `previewUrl` (Presigned URL 30 phút).
   - Mã lỗi: `400 VALIDATION_ERROR`, `400 INVALID_VIDEO`, `403 FORBIDDEN` (ADMIN), `403 ACCOUNT_NOT_VERIFIED`, `403 ACCOUNT_RESTRICTED`, `413 VIDEO_TOO_LARGE`, `422 VIDEO_TOO_LONG`, `503 MEDIA_STORAGE_UNAVAILABLE`.
-- **B07 `POST /listings` (`201 Created`, yêu cầu `hasVerifiedPhone()`):** `CreateListingRequest` bổ sung 8 trường: `conditionGrade` (`@NotNull`), `brand` (≤80), `warrantyType` (mặc định `NONE`), `warrantyUntil` (`LocalDate`), `includedAccessories` (`String`, ≤500, nullable; `null` tương ứng không có phụ kiện đi kèm), `hasDefects` (`@NotNull`), `knownDefects` (≤500), `allowNegotiation` (`true`), và trường tùy chọn **`videoUploadToken`** (`LISTING_VIDEO`). Kiểm tra tương thích `itemCondition ↔ conditionGrade`, `warrantyType ↔ warrantyUntil`, `hasDefects ↔ knownDefects` (`400 VALIDATION_ERROR`) và chạy `ContactLeakFilter` trên `title`, `description`, `brand`, `includedAccessories`, `knownDefects` (`422 CONTACT_INFO_NOT_ALLOWED`) trước khi promote ảnh/video R2.
-- **B08 `PATCH /listings/{listingId}` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Whitelist bổ sung 8 trường mới và **`videoUploadToken`** (bỏ qua giữ nguyên video cũ; gửi `null` hoặc `""` để gỡ video; gửi token hợp lệ để thay video mới và dọn video cũ best-effort sau `afterCommit()`); kiểm tra chặt `listingId` theo `[0-9]+`; hỗ trợ gửi `null` hoặc `""` để xóa sạch về `null` (`brand`, `warrantyUntil`, `includedAccessories`, `knownDefects`); tự xóa `knownDefects` khi `hasDefects → false` và `warrantyUntil` khi `warrantyType → NONE`; chạy `ContactLeakFilter` trước khi promote ảnh/video R2.
+- **B07 `POST /listings` (`201 Created`, yêu cầu `hasVerifiedPhone()`):** `CreateListingRequest` bổ sung **`pickupAddressLine`** (`@NotBlank`, ≤255 ký tự — địa chỉ chi tiết lấy hàng, không qua `ContactLeakFilter`), 8 trường chi tiết (`conditionGrade` `@NotNull`, `brand` ≤80, `warrantyType` mặc định `NONE`, `warrantyUntil` `LocalDate`, `includedAccessories` ≤500 nullable, `hasDefects` `@NotNull`, `knownDefects` ≤500, `allowNegotiation` `true`), và trường tùy chọn **`videoUploadToken`** (`LISTING_VIDEO`). Kiểm tra tương thích `itemCondition ↔ conditionGrade`, `warrantyType ↔ warrantyUntil`, `hasDefects ↔ knownDefects` (`400 VALIDATION_ERROR`) và chạy `ContactLeakFilter.validate()` trên `title`, `description`, `brand`, `includedAccessories`, `knownDefects` (`422 CONTACT_INFO_NOT_ALLOWED`) trước khi promote ảnh/video R2.
+- **B08 `PATCH /listings/{listingId}` (`200 OK`, yêu cầu `hasVerifiedPhone()`):** Whitelist bổ sung **`pickupAddressLine`** (≤255 ký tự, không qua `ContactLeakFilter`), 8 trường chi tiết và **`videoUploadToken`** (bỏ qua giữ nguyên video cũ; gửi `null` hoặc `""` để gỡ video; gửi token hợp lệ để thay video mới và dọn video cũ best-effort sau `afterCommit()`); kiểm tra chặt `listingId` theo `[0-9]+`; hỗ trợ gửi `null` hoặc `""` để xóa sạch về `null` (`brand`, `warrantyUntil`, `includedAccessories`, `knownDefects`); tự xóa `knownDefects` khi `hasDefects → false` và `warrantyUntil` khi `warrantyType → NONE`; chạy `ContactLeakFilter.validate()` trước khi promote ảnh/video R2.
 - **B09–B11 (`/delete`, `/hide`, `/restore`):** Giữ nguyên V1.1 (`B09` kiểm tra chặt `listingId` theo `[0-9]+`; `B11` yêu cầu `hasVerifiedPhone()`).
 - **B12 `POST /listings/{listingId}/mark-sold` (`200 OK`):** Đóng tin khi sản phẩm không còn sẵn có (tặng/nhượng/bán kênh cá nhân khác trước khi phát sinh đơn trên Revo); khóa nếu có đơn đang xử lý (`409 ACTIVE_ORDER_EXISTS`), kết thúc yêu cầu `PENDING` còn hạn về `ENDED`, không cộng `completedSalesCount` trên `A14`.
 - **B13 `POST /ai/listing-suggestions` (`200 OK`, yêu cầu `hasVerifiedPhone()`):**
@@ -332,7 +337,7 @@
 - **C05 `POST /purchase-requests/{requestId}/accept` (`201 Created` / `200 OK` retry, yêu cầu `hasVerifiedPhone()`, thiếu trả `409 PARTICIPANT_NOT_ELIGIBLE`):**
   - Với đơn `ONLINE`: tạo `PENDING_PAYMENT` với `paymentExpiresAt = createdAt + 12 giờ (720 phút)`, từ chối ngay các yêu cầu `PENDING` khác trên bài, và đặt lịch gửi email chờ thanh toán sau commit cho cả buyer lẫn seller.
 - **C06–C07 (`/reject`, `/withdraw`):** Giữ nguyên V1.1 (`C06` yêu cầu `hasVerifiedPhone()`, thiếu trả `409 PARTICIPANT_NOT_ELIGIBLE`).
-- **C08 `GET /orders` (`200 OK`, chỉ `USER`):** `canPay` bổ sung phòng thủ `!listing.isAdminHidden() && buyer ACTIVE && seller ACTIVE`; `canCancel` khi `PENDING_PAYMENT` chỉ `true` cho `BUYER`.
+- **C08 `GET /orders` (`200 OK`, chỉ `USER`):** `OrderCardResponse` bổ sung 3 trường **`returnRequestId`** (`Long?`), **`returnStatus`** (`String?`) và **`hasCancellationPending`** (`boolean`); `canPay` bổ sung phòng thủ `!listing.isAdminHidden() && buyer ACTIVE && seller ACTIVE`; `canCancel` khi `PENDING_PAYMENT` chỉ `true` cho `BUYER`.
 - **C09 `GET /orders/{orderId}` (`200 OK`):**
   - **Góc nhìn `SELLER`:** `deliveryContact.recipientPhone` được che (`09******78` / `+84******78`) và `deliveryContact.deliveryAddressLine = null` (`BUYER` và `ADMIN` xem đầy đủ).
   - `canRequestReturn` mở cho cả buyer `RESTRICTED` đã xác minh email, tính cửa sổ 48h từ `order.getReturnWindowBaseTime()` (`deliveredRecordedAt` fallback `deliveredAt`).
@@ -370,7 +375,7 @@
   - Nghiệp vụ: khóa **`Order → ReturnRequest`**, idempotent khi gửi lại đúng payload (đối chiếu cả `sellerEvidenceVideoUrl`); `AGREE` chuyển thẳng `AWAITING_HANDOVER` (`processedBy = null`, `returnDeadline = now + 48h`, sự kiện `RETURN_SELLER_AGREED`, thông báo buyer); `DISPUTE` chuyển `PENDING` (sự kiện `RETURN_SELLER_DISPUTED`, thông báo buyer & mọi ADMIN ACTIVE).
   - Mã lỗi: `400 INVALID_ORDER_ID`, `400 VALIDATION_ERROR`, `403 FORBIDDEN` (buyer của đơn), `403 ACCOUNT_NOT_VERIFIED`, `404 ORDER_NOT_FOUND` (người ngoài đơn kể cả ADMIN), `404 RETURN_REQUEST_NOT_FOUND`, `409 RETURN_SELLER_RESPONSE_CLOSED`, `409 ORDER_NOT_ELIGIBLE_FOR_RETURN`, `422 INVALID_SELLER_RETURN_ACTION`, `422 INVALID_RETURN_EVIDENCE`.
 - **D02 `GET /orders/{orderId}/returns` (`200 OK`):** Trả `{ "returnRequest": ReturnRequestResponse | null }`. `ReturnRequestResponse` bổ sung `evidenceVideoUrl`, `sellerEvidenceVideoUrl` (Presigned URL 30 phút hoặc `null`) cùng 6 trường phản biện: `sellerResponseAction`, `sellerResponse`, `sellerEvidenceImages`, `sellerRespondedAt`, `sellerResponseDeadline`, `canSellerRespond`.
-- **D03 `GET /admin/orders` (`200 OK`):** `AdminOrderItem` bổ sung cờ **`canSettleCod`** (sau `hasCancellationPending`): `status == COMPLETED && codStatus == HELD && !activeReturn`.
+- **D03 `GET /admin/orders` (`200 OK`):** Query `status` hỗ trợ thêm giá trị **`CANCEL_PENDING`** (lọc các đơn `IN_TRANSIT` có sự kiện `CANCEL_REQUESTED` đang chờ chuyển hoàn về người bán, kết hợp được với `codStatus` và `orderId`). `AdminOrderItem` bổ sung cờ **`canSettleCod`** (sau `hasCancellationPending`): `status == COMPLETED && codStatus == HELD && !activeReturn`.
 - **D04 / D04b / D05 / D05b / D06:** Giữ nguyên hợp đồng V1.1.1; `D04b POST /admin/orders/{orderId}/pickup-failed` nhận `{ actualAt, reason }` (`1–2000` ký tự), hủy đơn `PENDING_PICKUP` với `cancelCode = PICKUP_FAILED`, mở lại bài `AVAILABLE`, tính lỗi người bán trên `A14`/`B03`, gửi thông báo `ORDER_PICKUP_FAILED`, và nếu là đơn `ONLINE` đang `HELD` thì hoàn `REFUNDED` + nối `COD_REFUNDED` + thông báo `COD_REFUNDED` + gửi email hoàn tiền sau commit; `D05` ghi `delivered_recorded_at = recordedAt`; `D06` gửi thêm email hoàn tiền sau commit nếu hoàn đơn `ONLINE` đã `HELD`.
 - **D06b `POST /admin/orders/{orderId}/settle-cod` (`200 OK`, `ADMIN ACTIVE`) *(Mới V1.2)*:**
   - Body tùy chọn `AdminSettleCodRequest`: `{ "note": "Quyết toán sớm theo đối soát" }` (≤500 ký tự; có thể bỏ trống body).
@@ -405,7 +410,7 @@
 
 ## Nhóm 05, 06, 07 — Báo cáo/Kiểm duyệt (`E01–E12`), Chat & Thông báo (`F01–F07`, `/ws/chat`), Danh mục & Thống kê ADMIN (`G01–G04`)
 
-- **E01–E12:** `E01` (`CreateReportRequest`) bổ sung trường tùy chọn **`evidenceVideoUploadToken`** (`REPORT_EVIDENCE_VIDEO`); với `USER_REPORT` chỉ ném `422 REPORT_EVIDENCE_REQUIRED` khi trống cả `content`, `evidenceUploadTokens` và `evidenceVideoUploadToken`; với `ORDER_COMPLAINT` vẫn bắt buộc `content`, tùy chọn `0–5` ảnh và `0–1` video; `E01–E04` (`ReportResponse`) trả thêm **`evidenceVideoUrl`** (Presigned URL 30 phút hoặc `null`); `E10` bổ sung đủ 8 trường chi tiết bài đăng và **`videoUrl`**; `E05`/`E07`/`E11` gắn thêm email hoàn tiền sau commit nếu hủy đơn `ONLINE` đang `HELD`.
+- **E01–E12:** `E01` (`CreateReportRequest`) bổ sung trường tùy chọn **`evidenceVideoUploadToken`** (`REPORT_EVIDENCE_VIDEO`); với `USER_REPORT` chỉ ném `422 REPORT_EVIDENCE_REQUIRED` khi trống cả `content`, `evidenceUploadTokens` và `evidenceVideoUploadToken`; với `ORDER_COMPLAINT` **chỉ người mua (`buyer`) của đơn hàng được phép gửi** (người bán gửi bị từ chối `403 FORBIDDEN` với thông điệp `"Chỉ người mua mới có quyền khiếu nại đơn hàng."`), vẫn bắt buộc `content`, tùy chọn `0–5` ảnh và `0–1` video; `E01–E04` (`ReportResponse`) trả thêm **`evidenceVideoUrl`** (Presigned URL 30 phút hoặc `null`); `E10` bổ sung đủ 8 trường chi tiết bài đăng, **`pickupAddressLine`** và **`videoUrl`**; `E05`/`E07`/`E11` gắn thêm email hoàn tiền sau commit nếu hủy đơn `ONLINE` đang `HELD`.
 - **E13 `GET /admin/users` (`200 OK`, `ADMIN ACTIVE`) *(Mới V1.2)*:**
   - Query params:
     - `q` (tùy chọn, ≤100 ký tự sau chuẩn hóa NFC; sai → `400 INVALID_FILTER`): tìm không phân biệt hoa thường trên `fullName`, `email`, `phone` (escape ký tự LIKE `%`, `_`, `!`) và khớp chính xác theo `id` nếu `q` là số nguyên dương.
@@ -459,7 +464,7 @@
     }
     ```
   - Mã lỗi: `400 INVALID_PAGINATION`, `400 INVALID_STATUS_FILTER`, `400 INVALID_FILTER`, `401 UNAUTHORIZED`, `403 FORBIDDEN`.
-- **F01–F04 & `/ws/chat`:** Giữ nguyên hợp đồng V1.1 (Chat chỉ hỗ trợ văn bản, ảnh và thẻ sản phẩm — **không hỗ trợ gửi video**); `F03` chạy `ContactLeakFilter` fail-fast (`422 CONTACT_INFO_NOT_ALLOWED`) ngay sau kiểm tra `MESSAGE_EMPTY` để không tiêu thụ `clientMessageId` và `imageUploadTokens`.
+- **F01–F04 & `/ws/chat`:** Giữ nguyên hợp đồng V1.1 (Chat chỉ hỗ trợ văn bản, ảnh và thẻ sản phẩm — **không hỗ trợ gửi video**); riêng `F03` sử dụng **`ContactLeakFilter.mask(textContent)`** trước khi kiểm tra idempotency `clientMessageId` để tự động che mọi đoạn vi phạm 5 luật chống rò rỉ liên hệ thành `***` và vẫn lưu/gửi bình thường (`201 Created`, đẩy qua WebSocket nội dung đã che, không trả `422 CONTACT_INFO_NOT_ALLOWED`).
 - **F05–F07 (`/notifications`):** Danh sách **`NotificationType` (`notifications.type` — 28 giá trị, đối chiếu 1:1 `Notification.java`)**:
   1. `PURCHASE_REQUEST_RECEIVED`
   2. `PURCHASE_REQUEST_UPDATED`

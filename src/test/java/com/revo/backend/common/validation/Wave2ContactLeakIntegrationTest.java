@@ -123,7 +123,7 @@ class Wave2ContactLeakIntegrationTest {
     }
 
     @Test
-    void f03FailsFastWithoutConsumingImageOrClientMessageIdAndSucceedsAfterEdit() {
+    void f03MasksContactLeakToTripleAsteriskAndPreservesCleanMessages() {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         Long senderId = insertActiveUser("Sender " + tag, "sender_" + tag + "@test.local", "0901" + randomDigits6());
         Long recipientId = insertActiveUser("Recipient " + tag, "recipient_" + tag + "@test.local", "0902" + randomDigits6());
@@ -132,8 +132,8 @@ class Wave2ContactLeakIntegrationTest {
         MediaUploadResponse uploaded = mediaService.upload(senderId, file, "CHAT_MESSAGE");
         String clientMessageId = UUID.randomUUID().toString();
 
-        // 1. Gửi tin nhắn chứa SĐT/zalo/địa chỉ -> bị chặn 422 fail-fast
-        BusinessException ex = assertThrows(BusinessException.class, () -> chatService.sendMessage(
+        // 1. Gửi tin nhắn chứa SĐT/zalo/địa chỉ -> gửi thành công và tự che thành ***
+        ChatService.SendResult maskedSent = chatService.sendMessage(
                 senderId,
                 new SendMessageRequest(
                         recipientId,
@@ -143,37 +143,27 @@ class Wave2ContactLeakIntegrationTest {
                         List.of(uploaded.uploadToken()),
                         null
                 )
-        ));
-        assertEquals(ErrorCode.CONTACT_INFO_NOT_ALLOWED, ex.getErrorCode());
-        assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, ex.getErrorCode().getHttpStatus());
-
-        // Không lưu tin nhắn vào DB và không tiêu thụ ảnh staging
-        Integer countAfterReject = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM messages WHERE sender_id = ? AND client_message_id = ?",
-                Integer.class,
-                senderId,
-                clientMessageId
         );
-        assertEquals(0, countAfterReject);
-        verify(s3Client, never()).copyObject(any(CopyObjectRequest.class));
+        assertTrue(maskedSent.created());
+        assertEquals("Nhắn *** hoặc qua *** Phạm Hùng nhé", maskedSent.body().message().textContent());
+        assertEquals(1, maskedSent.body().message().imageUrls().size());
+        verify(s3Client, times(1)).copyObject(any(CopyObjectRequest.class));
 
-        // 2. Sửa lại văn bản hợp lệ và gửi lại bằng ĐÚNG clientMessageId + imageUploadTokens cũ -> 201 thành công
+        // 2. Tin nhắn hợp lệ giữ nguyên nội dung không bị che
         String cleanText = "Máy mới 9/10, mua ngày 15/12/2025, có chuyển khoản qua VNPay được không?";
         ChatService.SendResult sent = chatService.sendMessage(
                 senderId,
                 new SendMessageRequest(
                         recipientId,
                         null,
-                        clientMessageId,
+                        UUID.randomUUID().toString(),
                         cleanText,
-                        List.of(uploaded.uploadToken()),
+                        List.of(),
                         null
                 )
         );
         assertTrue(sent.created());
         assertEquals(cleanText, sent.body().message().textContent());
-        assertEquals(1, sent.body().message().imageUrls().size());
-        verify(s3Client, times(1)).copyObject(any(CopyObjectRequest.class));
     }
 
     @Test

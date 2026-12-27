@@ -1,7 +1,11 @@
 package com.revo.backend.order.service;
 
+import com.revo.backend.order.dto.AdminDeliveryFailedRequest;
+import com.revo.backend.order.dto.AdminOrderPageResponse;
 import com.revo.backend.order.dto.AdminPickupFailedRequest;
+import com.revo.backend.order.dto.AdminPickupRequest;
 import com.revo.backend.order.dto.AdminPickupResponse;
+import com.revo.backend.order.dto.AdminReturnShippingRequest;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.repository.OrderRepository;
@@ -31,6 +35,15 @@ class AdminPickupFailedIntegrationTest {
 
     @Autowired
     private AdminPickupService adminPickupService;
+
+    @Autowired
+    private AdminDeliveryService adminDeliveryService;
+
+    @Autowired
+    private AdminOrderService adminOrderService;
+
+    @Autowired
+    private AdminReturnShippingService adminReturnShippingService;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -113,6 +126,48 @@ class AdminPickupFailedIntegrationTest {
                 f.orderId
         );
         assertEquals(List.of("ORDER_PICKUP_FAILED", "ORDER_PICKUP_FAILED", "COD_REFUNDED"), notifTypes);
+    }
+
+    @Test
+    void shouldFilterCancelPendingOrdersInAdminOrdersAfterDeliveryFailed() {
+        TestFixture f = createFixture("COD", "NOT_COLLECTED", false);
+
+        OffsetDateTime pickedAt = f.baseTime.plusMinutes(10).atOffset(ZoneOffset.UTC);
+        adminPickupService.pickupOrder(f.adminId, String.valueOf(f.orderId), new AdminPickupRequest(pickedAt, null));
+
+        // Trước khi giao thất bại: không nằm trong CANCEL_PENDING
+        AdminOrderPageResponse beforeFail = adminOrderService.getAdminOrders(
+                f.adminId, 0, 20, "CANCEL_PENDING", "ALL", String.valueOf(f.orderId)
+        );
+        assertEquals(0, beforeFail.totalElements());
+
+        // Sau khi báo giao thất bại: xuất hiện trong CANCEL_PENDING với hasCancellationPending = true
+        OffsetDateTime failedAt = f.baseTime.plusMinutes(25).atOffset(ZoneOffset.UTC);
+        adminDeliveryService.markDeliveryFailed(
+                f.adminId,
+                String.valueOf(f.orderId),
+                new AdminDeliveryFailedRequest(failedAt, "Khách không nghe máy 3 lần")
+        );
+
+        AdminOrderPageResponse duringReturn = adminOrderService.getAdminOrders(
+                f.adminId, 0, 20, "CANCEL_PENDING", "ALL", String.valueOf(f.orderId)
+        );
+        assertEquals(1, duringReturn.totalElements());
+        assertEquals(f.orderId, duringReturn.items().get(0).id());
+        assertTrue(duringReturn.items().get(0).hasCancellationPending());
+
+        // Sau khi xác nhận chuyển hoàn: rời khỏi CANCEL_PENDING
+        OffsetDateTime returnedAt = f.baseTime.plusMinutes(40).atOffset(ZoneOffset.UTC);
+        adminReturnShippingService.complete(
+                f.adminId,
+                String.valueOf(f.orderId),
+                new AdminReturnShippingRequest(returnedAt, "Đã trả hàng cho người bán")
+        );
+
+        AdminOrderPageResponse afterReturn = adminOrderService.getAdminOrders(
+                f.adminId, 0, 20, "CANCEL_PENDING", "ALL", String.valueOf(f.orderId)
+        );
+        assertEquals(0, afterReturn.totalElements());
     }
 
     private TestFixture createFixture(String paymentMethod, String codStatus, boolean paidOnline) {

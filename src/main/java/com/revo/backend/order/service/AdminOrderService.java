@@ -68,10 +68,15 @@ public class AdminOrderService {
             );
         }
 
-        OrderStatus orderStatus = parseEnum(
-                status,
-                OrderStatus.class
-        );
+        boolean filterCancelPending = status != null
+                && status.trim().equalsIgnoreCase("CANCEL_PENDING");
+
+        OrderStatus orderStatus = filterCancelPending
+                ? null
+                : parseEnum(
+                        status,
+                        OrderStatus.class
+                );
 
         CodStatus cod = parseEnum(
                 codStatus,
@@ -80,21 +85,30 @@ public class AdminOrderService {
 
         Long id = parseOrderId(orderId);
 
-        PageRequest pageable = PageRequest.of(
-                page,
-                size,
-                Sort.by(
-                        Sort.Order.desc("createdAt"),
-                        Sort.Order.desc("id")
-                )
-        );
+        Page<Order> orders;
+        if (filterCancelPending) {
+            orders = orderRepository.findAdminCancelPendingOrders(
+                    id,
+                    cod == null ? null : cod.name(),
+                    PageRequest.of(page, size)
+            );
+        } else {
+            PageRequest pageable = PageRequest.of(
+                    page,
+                    size,
+                    Sort.by(
+                            Sort.Order.desc("createdAt"),
+                            Sort.Order.desc("id")
+                    )
+            );
 
-        Page<Order> orders = orderRepository.findAdminOrders(
-                id,
-                orderStatus,
-                cod,
-                pageable
-        );
+            orders = orderRepository.findAdminOrders(
+                    id,
+                    orderStatus,
+                    cod,
+                    pageable
+            );
+        }
 
         // Tận dụng truy vấn điều kiện UI đã có từ C08.
         Map<Long, Object[]> conditions = new HashMap<>();

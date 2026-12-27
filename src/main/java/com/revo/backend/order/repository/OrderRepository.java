@@ -311,6 +311,38 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             Pageable pageable
     );
 
+    @Query(
+            value = """
+        SELECT o.*
+        FROM orders o
+        WHERE (:orderId IS NULL OR o.id = :orderId)
+          AND o.status = 'IN_TRANSIT'
+          AND JSON_CONTAINS(
+              o.shipping_history,
+              JSON_OBJECT('event_type', 'CANCEL_REQUESTED')
+          )
+          AND (:codStatus IS NULL OR o.cod_status = :codStatus)
+        ORDER BY o.created_at DESC, o.id DESC
+        """,
+            countQuery = """
+        SELECT COUNT(*)
+        FROM orders o
+        WHERE (:orderId IS NULL OR o.id = :orderId)
+          AND o.status = 'IN_TRANSIT'
+          AND JSON_CONTAINS(
+              o.shipping_history,
+              JSON_OBJECT('event_type', 'CANCEL_REQUESTED')
+          )
+          AND (:codStatus IS NULL OR o.cod_status = :codStatus)
+        """,
+            nativeQuery = true
+    )
+    Page<Order> findAdminCancelPendingOrders(
+            @Param("orderId") Long orderId,
+            @Param("codStatus") String codStatus,
+            Pageable pageable
+    );
+
     @Modifying(flushAutomatically = true)
     @Query(value = """
     UPDATE orders

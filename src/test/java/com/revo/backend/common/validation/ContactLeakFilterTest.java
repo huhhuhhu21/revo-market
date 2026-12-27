@@ -181,5 +181,20 @@ class ContactLeakFilterTest {
     })
     void shouldAllowLegitimateMessagesWithoutFalsePositives(String input) {
         assertDoesNotThrow(() -> filter.validate(input));
+        assertEquals(input, filter.mask(input));
+    }
+
+    @Test
+    void shouldMaskContactLeaksToTripleAsteriskWithoutBlocking() {
+        assertEquals("***", filter.mask("01234567899"));
+        assertEquals("Gọi mình *** nhé", filter.mask("Gọi mình 0912.345.678 nhé"));
+        assertEquals("Liên hệ *** nhé", filter.mask("Liên hệ +84 912 345 678 nhé"));
+        assertEquals("***", filter.mask("không chín một hai ba bốn năm sáu bảy tám"));
+        assertEquals("Gửi vào *** nha", filter.mask("Gửi vào user.test@gmail.com nha"));
+        assertEquals("Xem *** nhé", filter.mask("Xem fb.com/userabc nhé"));
+        assertEquals("Nhắn *** hoặc qua *** Phạm Hùng nhé",
+                filter.mask("Nhắn zalo 0912345678 hoặc qua hẻm 123/4 Phạm Hùng nhé"));
+        assertEquals("Ghim map ***", filter.mask("Ghim map 10.7626, 106.6601"));
+        assertEquals("***", filter.mask("Tọa độ 10.7626, 106.6601"));
     }
 }

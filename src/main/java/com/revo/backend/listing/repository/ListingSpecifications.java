@@ -50,7 +50,7 @@ public final class ListingSpecifications {
                     User.Status.ACTIVE
             ));
 
-            // Tìm kiếm theo từ khóa
+            // Tìm kiếm theo từ khóa trên tiêu đề và thương hiệu
             if (keyword != null) {
                 String pattern = "%" +
                         escapeLike(keyword.toLowerCase(Locale.ROOT)) +
@@ -58,7 +58,6 @@ public final class ListingSpecifications {
 
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("title")), pattern, '!'),
-                        cb.like(cb.lower(root.get("description")), pattern, '!'),
                         cb.like(cb.lower(root.get("brand")), pattern, '!')
                 ));
             }

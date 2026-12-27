@@ -327,9 +327,10 @@ public class ChatService {
             throw new BusinessException(ErrorCode.MESSAGE_EMPTY);
         }
 
-        // Chặn rò rỉ thông tin liên hệ/địa chỉ fail-fast trước khi kiểm tra idempotency,
-        // khóa tài khoản hay tiêu thụ vé upload ảnh staging.
-        contactLeakFilter.validate(textContent);
+        // Tự động che (***) thông tin liên hệ/địa chỉ chi tiết trong chat thay vì chặn gửi.
+        if (textContent != null) {
+            textContent = contactLeakFilter.mask(textContent);
+        }
 
         // 2. KIỂM TRA IDEMPOTENCY TRƯỚC (kể cả khi user mới bị hạn chế hoặc token ảnh đã promote)
         Message existing = messageRepository
