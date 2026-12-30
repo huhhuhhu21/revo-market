@@ -2,6 +2,7 @@
 package com.revo.backend.order.repository;
 
 import com.revo.backend.order.entity.ReturnRequest;
+import com.revo.backend.order.entity.ReturnStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,6 +17,63 @@ public interface ReturnRequestRepository
         extends JpaRepository<ReturnRequest, Long> {
 
     Optional<ReturnRequest> findByOrder_Id(Long orderId);
+
+    boolean existsByReturnShipper_IdAndStatus(Long returnShipperId, ReturnStatus status);
+
+    @Query(
+            value = """
+        SELECT r
+        FROM ReturnRequest r
+        JOIN FETCH r.order o
+        JOIN FETCH o.listing
+        JOIN FETCH o.buyer
+        JOIN FETCH o.seller
+        WHERE r.status = com.revo.backend.order.entity.ReturnStatus.AWAITING_HANDOVER
+          AND r.returnShipper IS NULL
+          AND (:orderId IS NULL OR o.id = :orderId)
+        ORDER BY r.returnDeadline ASC, r.id ASC
+        """,
+            countQuery = """
+        SELECT COUNT(r)
+        FROM ReturnRequest r
+        WHERE r.status = com.revo.backend.order.entity.ReturnStatus.AWAITING_HANDOVER
+          AND r.returnShipper IS NULL
+          AND (:orderId IS NULL OR r.order.id = :orderId)
+        """
+    )
+    Page<ReturnRequest> findShipperAvailableHandoverReturns(
+            @Param("orderId") Long orderId,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+        SELECT r
+        FROM ReturnRequest r
+        JOIN FETCH r.order o
+        JOIN FETCH o.listing
+        JOIN FETCH o.buyer
+        JOIN FETCH o.seller
+        JOIN FETCH r.returnShipper
+        WHERE r.returnShipper.id = :shipperId
+          AND (:orderId IS NULL OR o.id = :orderId)
+          AND (:status IS NULL OR r.status = :status)
+        ORDER BY r.createdAt DESC, r.id DESC
+        """,
+            countQuery = """
+        SELECT COUNT(r)
+        FROM ReturnRequest r
+        WHERE r.returnShipper.id = :shipperId
+          AND (:orderId IS NULL OR r.order.id = :orderId)
+          AND (:status IS NULL OR r.status = :status)
+        """
+    )
+    Page<ReturnRequest> findShipperAssignedReturns(
+            @Param("shipperId") Long shipperId,
+            @Param("orderId") Long orderId,
+            @Param("status") ReturnStatus status,
+            Pageable pageable
+    );
 
 
     @Query(

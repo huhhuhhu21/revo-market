@@ -9,7 +9,10 @@ import com.revo.backend.order.dto.AdminPickupResponse;
 import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.OrderStatus;
-import com.revo.backend.order.service.AdminPickupService;
+import com.revo.backend.order.service.ShipperDeliveryService;
+import com.revo.backend.order.service.ShipperOrderService;
+import com.revo.backend.order.service.ShipperPickupService;
+import com.revo.backend.order.service.ShipperReturnShippingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
@@ -37,22 +40,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AdminPickupControllerTest {
 
-    private AdminPickupService pickupService;
+    private ShipperPickupService pickupService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        pickupService = mock(AdminPickupService.class);
-        Jwt adminJwt = new Jwt(
+        pickupService = mock(ShipperPickupService.class);
+        Jwt shipperJwt = new Jwt(
                 "mock-token",
                 Instant.now(),
                 Instant.now().plusSeconds(3600),
                 Map.of("alg", "HS256"),
-                Map.of("sub", "1", "role", "ADMIN")
+                Map.of("sub", "1", "role", "SHIPPER")
         );
 
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new AdminPickupController(pickupService))
+                .standaloneSetup(new ShipperOrderController(
+                        mock(ShipperOrderService.class),
+                        pickupService,
+                        mock(ShipperDeliveryService.class),
+                        mock(ShipperReturnShippingService.class)
+                ))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new RequestIdFilter())
                 .setCustomArgumentResolvers(new HandlerMethodArgumentResolver() {
@@ -68,7 +76,7 @@ class AdminPickupControllerTest {
                             NativeWebRequest webRequest,
                             WebDataBinderFactory binderFactory
                     ) {
-                        return adminJwt;
+                        return shipperJwt;
                     }
                 })
                 .build();
@@ -81,6 +89,7 @@ class AdminPickupControllerTest {
                 1041L,
                 12L,
                 4L,
+                1L,
                 OrderStatus.CANCELED,
                 CodStatus.REFUNDED,
                 4_850_000L,
@@ -90,8 +99,8 @@ class AdminPickupControllerTest {
                 now.minusHours(2),
                 now,
                 List.of(
-                        new OrderDetailResponse.ShippingEvent("PICKUP_FAILED", now, now, "ADMIN"),
-                        new OrderDetailResponse.ShippingEvent("ORDER_CANCELED", now, now, "ADMIN")
+                        new OrderDetailResponse.ShippingEvent("PICKUP_FAILED", now, now, "SHIPPER"),
+                        new OrderDetailResponse.ShippingEvent("ORDER_CANCELED", now, now, "SHIPPER")
                 )
         );
         when(pickupService.markPickupFailed(eq(1L), eq("1041"), any(AdminPickupFailedRequest.class)))
@@ -104,11 +113,12 @@ class AdminPickupControllerTest {
                 }
                 """;
 
-        mockMvc.perform(post("/api/v1/admin/orders/1041/pickup-failed")
+        mockMvc.perform(post("/api/v1/shipper/orders/1041/pickup-failed")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(1041))
+                .andExpect(jsonPath("$.shipperId").value(1))
                 .andExpect(jsonPath("$.status").value("CANCELED"))
                 .andExpect(jsonPath("$.codStatus").value("REFUNDED"))
                 .andExpect(jsonPath("$.shippingTimeline[0].eventType").value("PICKUP_FAILED"))
@@ -125,7 +135,7 @@ class AdminPickupControllerTest {
                 }
                 """;
 
-        mockMvc.perform(post("/api/v1/admin/orders/1041/pickup-failed")
+        mockMvc.perform(post("/api/v1/shipper/orders/1041/pickup-failed")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
@@ -144,7 +154,7 @@ class AdminPickupControllerTest {
                 }
                 """;
 
-        mockMvc.perform(post("/api/v1/admin/orders/1041/pickup-failed")
+        mockMvc.perform(post("/api/v1/shipper/orders/1041/pickup-failed")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict())

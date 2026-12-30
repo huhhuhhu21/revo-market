@@ -222,17 +222,12 @@ public enum ErrorCode {
 
     LISTING_NOT_AVAILABLE(
             HttpStatus.CONFLICT,
-            "Bài đăng hiện không nhận yêu cầu mua."
+            "Bài đăng hiện không sẵn sàng để đặt mua."
     ),
 
     CANNOT_BUY_OWN_LISTING(
             HttpStatus.FORBIDDEN,
             "Bạn không thể mua bài đăng của chính mình."
-    ),
-
-    PURCHASE_REQUEST_ALREADY_PENDING(
-            HttpStatus.CONFLICT,
-            "Bạn đã có yêu cầu mua đang chờ cho bài này."
     ),
 
     DELIVERY_ADDRESS_REQUIRED(
@@ -248,26 +243,6 @@ public enum ErrorCode {
     CONTACT_PHONE_REQUIRED(
             HttpStatus.FORBIDDEN,
             "Cần xác minh số điện thoại liên hệ để giao dịch."
-    ),
-
-    INVALID_REQUEST_ID(
-            HttpStatus.BAD_REQUEST,
-            "ID yêu cầu mua không hợp lệ."
-    ),
-
-    PURCHASE_REQUEST_NOT_FOUND(
-            HttpStatus.NOT_FOUND,
-            "Không tìm thấy yêu cầu mua."
-    ),
-
-    PURCHASE_REQUEST_NOT_PENDING(
-            HttpStatus.CONFLICT,
-            "Yêu cầu mua không còn ở trạng thái chờ xác nhận."
-    ),
-
-    PURCHASE_REQUEST_EXPIRED(
-            HttpStatus.CONFLICT,
-            "Yêu cầu mua đã hết thời hạn xử lý."
     ),
 
     ORDER_ALREADY_EXISTS(
@@ -333,19 +308,6 @@ public enum ErrorCode {
             HttpStatus.CONFLICT,
             "Bài đăng chưa đủ điều kiện khôi phục."
     ),
-
-
-
-    NOT_REQUEST_BUYER(
-            HttpStatus.FORBIDDEN,
-            "Bạn không phải người gửi yêu cầu mua này."
-    ),
-
-    PURCHASE_REQUEST_ALREADY_ACCEPTED(
-            HttpStatus.CONFLICT,
-            "Yêu cầu mua đã được chấp nhận. Vui lòng sử dụng chức năng hủy đơn hàng."
-    ),
-
 
     ORDER_NOT_CANCELLABLE(
             HttpStatus.CONFLICT,
@@ -809,10 +771,6 @@ public enum ErrorCode {
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Không được chia sẻ thông tin liên hệ hoặc địa chỉ chi tiết ngoài hệ thống."
     ),
-    NEGOTIATION_NOT_ALLOWED(
-            HttpStatus.UNPROCESSABLE_CONTENT,
-            "Người bán không cho phép trả giá cho sản phẩm này. Vui lòng mua đúng giá niêm yết."
-    ),
     INVALID_SELLER_RETURN_ACTION(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Hành động phản hồi trả hàng chỉ chấp nhận AGREE hoặc DISPUTE."
@@ -828,10 +786,6 @@ public enum ErrorCode {
     ORDER_NOT_SETTLABLE(
             HttpStatus.CONFLICT,
             "Đơn hàng chưa đủ điều kiện quyết toán COD."
-    ),
-    OFFERED_PRICE_EXCEEDS_LISTED_PRICE(
-            HttpStatus.UNPROCESSABLE_CONTENT,
-            "Giá đề xuất không được cao hơn giá niêm yết của sản phẩm."
     ),
     SELLER_CANNOT_CANCEL_PENDING_PAYMENT(
             HttpStatus.FORBIDDEN,
@@ -870,6 +824,19 @@ public enum ErrorCode {
     VIDEO_TOO_LONG(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "Video vượt quá thời lượng cho phép (phải dưới 30 giây)."
+    ),
+
+    SHIPPER_HAS_ACTIVE_TASKS(
+            HttpStatus.CONFLICT,
+            "Nhân viên vận chuyển đang phụ trách đơn hàng hoặc đơn trả chưa hoàn tất, không thể khóa tài khoản."
+    ),
+    ORDER_ASSIGNED_TO_OTHER_SHIPPER(
+            HttpStatus.FORBIDDEN,
+            "Đơn hàng này đang được phụ trách bởi nhân viên vận chuyển khác."
+    ),
+    RETURN_ASSIGNED_TO_OTHER_SHIPPER(
+            HttpStatus.FORBIDDEN,
+            "Yêu cầu trả hàng này đang được phụ trách bởi nhân viên vận chuyển khác."
     );
 
 

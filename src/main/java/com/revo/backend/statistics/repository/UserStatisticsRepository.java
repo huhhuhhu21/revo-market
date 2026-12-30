@@ -43,40 +43,6 @@ public class UserStatisticsRepository {
     }
 
     /**
-     * Ảnh chụp hiện tại số yêu cầu mua PENDING còn hạn (nhận được & đã gửi), không lọc theo period.
-     */
-    public PendingRequestCounts fetchPendingRequestCounts(Long userId, LocalDateTime now) {
-        Object[] row = (Object[]) entityManager.createNativeQuery("""
-                SELECT
-                    r.pending_received,
-                    s.pending_sent
-                FROM (
-                    SELECT COUNT(*) AS pending_received
-                    FROM purchase_requests pr
-                    JOIN product_listings l ON l.id = pr.listing_id
-                    WHERE l.seller_id = :userId
-                      AND pr.status = 'PENDING'
-                      AND pr.expires_at >= :now
-                ) r
-                CROSS JOIN (
-                    SELECT COUNT(*) AS pending_sent
-                    FROM purchase_requests
-                    WHERE buyer_id = :userId
-                      AND status = 'PENDING'
-                      AND expires_at >= :now
-                ) s
-                """)
-                .setParameter("userId", userId)
-                .setParameter("now", now)
-                .getSingleResult();
-
-        return new PendingRequestCounts(
-                toLong(row[0]),
-                toLong(row[1])
-        );
-    }
-
-    /**
      * Tổng hợp đơn hàng và tài chính bán/mua trong kỳ period bằng 1 truy vấn CROSS JOIN duy nhất.
      */
     public UserOrderAndFinanceCounts fetchUserOrderAndFinanceCounts(Long userId, LocalDateTime fromAt) {
@@ -160,11 +126,6 @@ public class UserStatisticsRepository {
             long inTransaction,
             long hidden,
             long sold
-    ) {}
-
-    public record PendingRequestCounts(
-            long pendingReceivedRequests,
-            long pendingSentRequests
     ) {}
 
     public record UserOrderAndFinanceCounts(

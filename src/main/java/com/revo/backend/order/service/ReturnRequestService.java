@@ -614,13 +614,22 @@ public class ReturnRequestService {
             ReturnRequest returnRequest
     ) {
         // D01 luôn trả response cho người mua.
-        return buildResponse(returnRequest, false, false);
+        return buildResponse(returnRequest, false, false, null);
     }
 
     private ReturnRequestResponse buildResponse(
             ReturnRequest returnRequest,
             boolean isAdmin,
             boolean isSeller
+    ) {
+        return buildResponse(returnRequest, isAdmin, isSeller, null);
+    }
+
+    private ReturnRequestResponse buildResponse(
+            ReturnRequest returnRequest,
+            boolean isAdmin,
+            boolean isSeller,
+            Long shipperViewerId
     ) {
         // Chỉ tạo URL ảnh sau khi đã kiểm tra quyền; phòng thủ null-check danh sách bằng chứng.
         List<String> rawEvidenceImages = returnRequest.getEvidenceImages();
@@ -657,22 +666,30 @@ public class ReturnRequestService {
 
         boolean canSellerRespond = isSeller && sellerWindowOpen;
 
-        // Các cờ này là gợi ý cho giao diện ADMIN (hỗ trợ cả nhánh lazy-escalate sau hạn 24h).
-        // API D08-D11 vẫn phải tự kiểm tra điều kiện.
+        // Cờ duyệt/từ chối dành cho ADMIN; cờ nhận hàng trả & trả về shop dành riêng cho SHIPPER.
         boolean canApprove =
                 isAdmin && (status == ReturnStatus.PENDING || sellerWindowExpired);
 
         boolean canReject =
                 isAdmin && (status == ReturnStatus.PENDING || sellerWindowExpired);
 
+        Long returnShipperId = returnRequest.getReturnShipper() == null
+                ? null
+                : returnRequest.getReturnShipper().getId();
+
+        boolean isShipperViewer = shipperViewerId != null;
+
         boolean canRecordHandover =
-                isAdmin
+                isShipperViewer
                         && status == ReturnStatus.AWAITING_HANDOVER
+                        && returnShipperId == null
                         && returnRequest.getReturnDeadline() != null
                         && !now.isAfter(returnRequest.getReturnDeadline());
 
         boolean canRecordReceipt =
-                isAdmin && status == ReturnStatus.RETURNING;
+                isShipperViewer
+                        && status == ReturnStatus.RETURNING
+                        && Objects.equals(returnShipperId, shipperViewerId);
 
         // ID ADMIN xử lý chỉ trả cho ADMIN.
         Long processedBy =
@@ -697,6 +714,7 @@ public class ReturnRequestService {
                 status,
                 utc(returnRequest.getCreatedAt()),
                 processedBy,
+                returnShipperId,
                 utc(returnRequest.getProcessedAt()),
                 returnRequest.getAdminReason(),
                 utc(returnRequest.getReturnDeadline()),
@@ -768,9 +786,13 @@ public class ReturnRequestService {
                         ErrorCode.ORDER_NOT_FOUND
                 ));
 
-        // 4. ADMIN phải đang ACTIVE.
+        // 4. ADMIN và SHIPPER phải đang ACTIVE.
         boolean isAdmin =
                 currentUser.getRole() == User.Role.ADMIN
+                        && currentUser.getStatus() == User.Status.ACTIVE;
+
+        boolean isShipper =
+                currentUser.getRole() == User.Role.SHIPPER
                         && currentUser.getStatus() == User.Status.ACTIVE;
 
         // 5. Kiểm tra người mua hoặc người bán.
@@ -785,7 +807,7 @@ public class ReturnRequestService {
                 );
 
         // 6. Người không có quyền nhận 404.
-        if (!isAdmin && !isParticipant) {
+        if (!isAdmin && !isParticipant && !isShipper) {
             throw new BusinessException(
                     ErrorCode.ORDER_NOT_FOUND
             );
@@ -796,6 +818,20 @@ public class ReturnRequestService {
                 returnRepository.findByOrder_Id(orderId)
                         .orElse(null);
 
+        if (isShipper) {
+            boolean visibleToShipper = returnRequest != null
+                    && ((returnRequest.getStatus() == ReturnStatus.AWAITING_HANDOVER
+                            && returnRequest.getReturnShipper() == null)
+                        || (returnRequest.getReturnShipper() != null
+                            && returnRequest.getReturnShipper().getId().equals(currentUserId)));
+            if (!visibleToShipper) {
+                throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+            }
+            return new ReturnRequestLookupResponse(
+                    buildResponse(returnRequest, false, false, currentUserId)
+            );
+        }
+
         // 8. Đơn chưa có yêu cầu trả hàng.
         if (returnRequest == null) {
             return new ReturnRequestLookupResponse(null);
@@ -804,14 +840,21 @@ public class ReturnRequestService {
         // 9. Có yêu cầu: trả đầy đủ dữ liệu theo quyền (kèm cờ canSellerRespond cho seller).
         boolean isSeller = !isAdmin && order.getSeller().getId().equals(currentUserId);
         return new ReturnRequestLookupResponse(
-                buildResponse(returnRequest, isAdmin, isSeller)
+                buildResponse(returnRequest, isAdmin, isSeller, null)
         );
     }
 
     ReturnRequestResponse toAdminResponse(
             ReturnRequest returnRequest
     ) {
-        return buildResponse(returnRequest, true, false);
+        return buildResponse(returnRequest, true, false, null);
+    }
+
+    ReturnRequestResponse toShipperResponse(
+            ReturnRequest returnRequest,
+            Long shipperId
+    ) {
+        return buildResponse(returnRequest, false, false, shipperId);
     }
 
     @Transactional
@@ -1016,10 +1059,10 @@ public class ReturnRequestService {
         );
     }
 
-    /** D10: Chặn trực tiếp khi không đủ điều kiện, không tạo order_exceptions. */
+    /** D10: SHIPPER ghi nhận đã nhận hàng trả từ người mua; gán returnShipper cho đơn trả. */
     @Transactional
     public ReturnRequestResponse recordReturnHandover(
-            Long adminId,
+            Long shipperId,
             String rawReturnId,
             AdminReturnHandoverRequest request
     ) {
@@ -1028,10 +1071,10 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        User admin = userRepository.findById(adminId)
+        User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
+        if (shipper.getRole() != User.Role.SHIPPER
+                || shipper.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
@@ -1055,10 +1098,14 @@ public class ReturnRequestService {
                         ErrorCode.RETURN_REQUEST_NOT_FOUND));
 
         ReturnStatus status = returnRequest.getStatus();
-        // Idempotency: không tạo thêm event hoặc thông báo.
+        // Chống tranh chấp & Idempotency: chỉ shipper đã nhận mới được retry cùng thời điểm.
         if (status == ReturnStatus.RETURNING || status == ReturnStatus.RETURNED) {
+            if (returnRequest.getReturnShipper() != null
+                    && !Objects.equals(returnRequest.getReturnShipper().getId(), shipperId)) {
+                throw new BusinessException(ErrorCode.RETURN_ASSIGNED_TO_OTHER_SHIPPER);
+            }
             if (Objects.equals(returnRequest.getHandedOverAt(), actualAt)) {
-                return toAdminResponse(returnRequest);
+                return toShipperResponse(returnRequest, shipperId);
             }
             throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
         }
@@ -1079,8 +1126,6 @@ public class ReturnRequestService {
         if (actualAt.isBefore(approvedAt)) {
             throw new BusinessException(ErrorCode.RETURN_HANDOVER_TIME_INVALID);
         }
-        // Với quy trình mô phỏng: ADMIN phải xác nhận trong hạn.
-        // Không có nhánh xử lý ngoại lệ để mở lại yêu cầu đã quá hạn.
         if (actualAt.isAfter(deadline) || recordedAt.isAfter(deadline)) {
             throw new BusinessException(ErrorCode.RETURN_HANDOVER_DEADLINE_EXPIRED);
         }
@@ -1099,10 +1144,10 @@ public class ReturnRequestService {
             if (note.isEmpty()) note = null;
         }
 
-        returnRequest.recordHandover(actualAt);
+        returnRequest.recordHandover(shipper, actualAt);
         returnRepository.saveAndFlush(returnRequest);
         int updated = orderRepository.appendReturnHandoverEvent(
-                orderId, returnId, adminId,
+                orderId, returnId, shipperId,
                 actualAt.atOffset(ZoneOffset.UTC).toString(),
                 recordedAt.atOffset(ZoneOffset.UTC).toString(),
                 note, recordedAt
@@ -1115,13 +1160,13 @@ public class ReturnRequestService {
                 Notification.returnHandoverRecorded(order.getBuyer(), returnId, true),
                 Notification.returnHandoverRecorded(order.getSeller(), returnId, false)
         ));
-        return toAdminResponse(returnRequest);
+        return toShipperResponse(returnRequest, shipperId);
     }
 
-    /** D10b: ADMIN ghi nhận thủ công bàn giao hàng trả thất bại ở bước AWAITING_HANDOVER. */
+    /** D10b: SHIPPER ghi nhận thủ công bàn giao hàng trả thất bại ở bước AWAITING_HANDOVER. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ReturnRequestResponse recordReturnHandoverFailed(
-            Long adminId,
+            Long shipperId,
             String rawReturnId,
             AdminReturnHandoverFailedRequest request
     ) {
@@ -1134,10 +1179,10 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        User admin = userRepository.findById(adminId)
+        User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
+        if (shipper.getRole() != User.Role.SHIPPER
+                || shipper.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
@@ -1165,12 +1210,12 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.RETURN_REQUEST_NOT_FOUND);
         }
 
-        // Idempotency: cùng ADMIN đã báo bàn giao thất bại với cùng lý do.
+        // Idempotency: cùng SHIPPER đã báo bàn giao thất bại với cùng lý do.
         if (returnRequest.getStatus() == ReturnStatus.HANDOVER_EXPIRED) {
-            if (returnRequest.getProcessedBy() != null
-                    && Objects.equals(returnRequest.getProcessedBy().getId(), adminId)
+            if (returnRequest.getReturnShipper() != null
+                    && Objects.equals(returnRequest.getReturnShipper().getId(), shipperId)
                     && Objects.equals(returnRequest.getAdminReason(), reason)) {
-                return toAdminResponse(returnRequest);
+                return toShipperResponse(returnRequest, shipperId);
             }
             throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
         }
@@ -1198,13 +1243,13 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.COD_NOT_HELD);
         }
 
-        returnRequest.failHandover(admin, reason, recordedAt);
+        returnRequest.failHandover(shipper, reason, recordedAt);
         returnRepository.saveAndFlush(returnRequest);
 
         int updated = orderRepository.appendReturnHandoverFailedEvent(
                 orderId,
                 returnId,
-                adminId,
+                shipperId,
                 actualAt.atOffset(ZoneOffset.UTC).toString(),
                 recordedAt.atOffset(ZoneOffset.UTC).toString(),
                 reason,
@@ -1218,13 +1263,13 @@ public class ReturnRequestService {
                 Notification.returnHandoverFailed(order.getBuyer(), returnId, true),
                 Notification.returnHandoverFailed(order.getSeller(), returnId, false)
         ));
-        return toAdminResponse(returnRequest);
+        return toShipperResponse(returnRequest, shipperId);
     }
 
-    /** D11: Hoàn COD mô phỏng đúng một lần; không tạo ngoại lệ COD_ORDER. */
+    /** D11: SHIPPER phụ trách xác nhận đã trả hàng về người bán. */
     @Transactional
     public AdminReturnReceiptResponse recordReturnReceipt(
-            Long adminId,
+            Long shipperId,
             String rawReturnId,
             AdminReturnReceiptRequest request
     ) {
@@ -1233,10 +1278,10 @@ public class ReturnRequestService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        User admin = userRepository.findById(adminId)
+        User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
+        if (shipper.getRole() != User.Role.SHIPPER
+                || shipper.getStatus() != User.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
@@ -1259,6 +1304,15 @@ public class ReturnRequestService {
         ReturnRequest returnRequest = returnRepository.findByIdForUpdate(returnId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.RETURN_REQUEST_NOT_FOUND));
+
+        // Chỉ shipper đã nhận hàng trả ở bước handover mới được xác nhận trả về người bán.
+        if (returnRequest.getReturnShipper() != null) {
+            if (!Objects.equals(returnRequest.getReturnShipper().getId(), shipperId)) {
+                throw new BusinessException(ErrorCode.RETURN_ASSIGNED_TO_OTHER_SHIPPER);
+            }
+        } else if (returnRequest.getStatus() == ReturnStatus.RETURNING) {
+            throw new BusinessException(ErrorCode.RETURN_ASSIGNED_TO_OTHER_SHIPPER);
+        }
 
         if (returnRequest.getStatus() == ReturnStatus.RETURNED) {
             if (Objects.equals(returnRequest.getReturnedAt(), actualAt)
@@ -1317,7 +1371,7 @@ public class ReturnRequestService {
         listingRepository.saveAndFlush(listing);
 
         int updated = orderRepository.appendReturnReceiptEvents(
-                orderId, returnId, adminId,
+                orderId, returnId, shipperId,
                 actualAt.atOffset(ZoneOffset.UTC).toString(),
                 recordedAt.atOffset(ZoneOffset.UTC).toString(),
                 order.getCodAmount(), note, recordedAt

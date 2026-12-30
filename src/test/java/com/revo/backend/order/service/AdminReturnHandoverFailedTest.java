@@ -52,7 +52,7 @@ class AdminReturnHandoverFailedTest {
         MediaService mediaService = mock(MediaService.class);
         ListingRepository listingRepository = mock(ListingRepository.class);
         OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(
-                2880, 2880, 2880, 1440, 2880, 2880, 4320, 720, 15, 15
+                2880, 2880, 1440, 2880, 2880, 4320, 15, 15
         );
         service = new ReturnRequestService(
                 orderRepository,
@@ -67,7 +67,7 @@ class AdminReturnHandoverFailedTest {
 
     @Test
     void shouldMarkReturnHandoverFailedLockOrderFirstAndNotifyBothParties() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         Order order = makeOrder(100L, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD);
@@ -78,7 +78,7 @@ class AdminReturnHandoverFailedTest {
         ReflectionTestUtils.setField(returnRequest, "id", 50L);
         returnRequest.sellerAgree("Đồng ý", approvedAt, 2880);
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(returnRepository.findOrderIdByReturnId(50L)).thenReturn(Optional.of(100L));
         when(orderRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(order));
         when(returnRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(returnRequest));
@@ -95,7 +95,7 @@ class AdminReturnHandoverFailedTest {
 
         assertEquals(ReturnStatus.HANDOVER_EXPIRED, response.status());
         assertEquals("Người mua không bàn giao hàng trả", response.adminReason());
-        assertEquals(1L, response.processedBy());
+        assertEquals(1L, response.returnShipperId());
         assertFalse(response.canRecordHandover());
 
         InOrder inOrder = inOrder(orderRepository, returnRepository);
@@ -108,7 +108,7 @@ class AdminReturnHandoverFailedTest {
         assertEquals(2, notifCaptor.getValue().size());
         assertTrue(notifCaptor.getValue().stream().allMatch(n -> "RETURN_HANDOVER_FAILED".equals(n.getType())));
 
-        // Idempotent retry by same admin with same reason -> 200 OK without duplicate events/notifications
+        // Idempotent retry by same shipper with same reason -> 200 OK without duplicate events/notifications
         ReturnRequestResponse retry = service.recordReturnHandoverFailed(
                 1L,
                 "50",
@@ -122,7 +122,7 @@ class AdminReturnHandoverFailedTest {
     }
 
     @Test
-    void shouldRejectBlankReasonAndNonAwaitingHandoverStatus() {
+    void shouldRejectBlankReasonAdminActorAndNonAwaitingHandoverStatus() {
         BusinessException blankReasonEx = assertThrows(
                 BusinessException.class,
                 () -> service.recordReturnHandoverFailed(
@@ -133,7 +133,19 @@ class AdminReturnHandoverFailedTest {
         );
         assertEquals(ErrorCode.VALIDATION_ERROR, blankReasonEx.getErrorCode());
 
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User admin = makeUser(99L, User.Role.ADMIN, User.Status.ACTIVE);
+        when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
+        BusinessException adminForbiddenEx = assertThrows(
+                BusinessException.class,
+                () -> service.recordReturnHandoverFailed(
+                        99L,
+                        "51",
+                        new AdminReturnHandoverFailedRequest(OffsetDateTime.now(ZoneOffset.UTC), "Không liên lạc được")
+                )
+        );
+        assertEquals(ErrorCode.FORBIDDEN, adminForbiddenEx.getErrorCode());
+
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         Order order = makeOrder(100L, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD);
@@ -142,7 +154,7 @@ class AdminReturnHandoverFailedTest {
         );
         ReflectionTestUtils.setField(pendingReturn, "id", 51L);
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(returnRepository.findOrderIdByReturnId(51L)).thenReturn(Optional.of(100L));
         when(orderRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(order));
         when(returnRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(pendingReturn));

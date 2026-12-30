@@ -16,8 +16,7 @@ import com.revo.backend.listing.dto.ListingDetailResponse;
 import com.revo.backend.listing.repository.ListingImageRepository;
 import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.media.service.MediaService;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
+import com.revo.backend.order.dto.OrderDetailResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
@@ -65,11 +64,11 @@ class PhoneVerificationUnitTest {
         assertTrue(sessionEmailIdx >= 0);
         assertEquals("phoneVerified", sessionFields.get(sessionEmailIdx + 1));
 
-        // Tuyệt đối không lộ phoneVerified ra các DTO công khai/bài đăng/yêu cầu mua
+        // Tuyệt đối không lộ phoneVerified ra các DTO công khai/bài đăng/đơn hàng
         assertFalse(recordFieldNames(PublicUserProfileResponse.class).contains("phoneVerified"));
         assertFalse(recordFieldNames(ListingDetailResponse.SellerInfo.class).contains("phoneVerified"));
-        assertFalse(recordFieldNames(ReceivedPurchaseRequestItem.class).contains("phoneVerified"));
-        assertFalse(recordFieldNames(PurchaseRequestResponse.class).contains("phoneVerified"));
+        assertFalse(recordFieldNames(OrderDetailResponse.class).contains("phoneVerified"));
+        assertFalse(recordFieldNames(OrderDetailResponse.Party.class).contains("phoneVerified"));
     }
 
     @Test

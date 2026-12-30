@@ -89,13 +89,11 @@ class Wave7UserStatisticsIntegrationTest {
                 .andExpect(jsonPath("$.period").value("ALL"))
                 .andExpect(jsonPath("$.fromAt").value(nullValue()))
                 .andExpect(jsonPath("$.selling.listings.total").value(0))
-                .andExpect(jsonPath("$.selling.pendingReceivedRequests").value(0))
                 .andExpect(jsonPath("$.selling.orders.total").value(0))
                 .andExpect(jsonPath("$.selling.finance.settledPayoutVnd").value(0))
                 .andExpect(jsonPath("$.selling.finance.pendingPayoutVnd").value(0))
                 .andExpect(jsonPath("$.selling.finance.totalPlatformFeeVnd").value(0))
                 .andExpect(jsonPath("$.selling.finance.completedGmvVnd").value(0))
-                .andExpect(jsonPath("$.buying.pendingSentRequests").value(0))
                 .andExpect(jsonPath("$.buying.orders.total").value(0))
                 .andExpect(jsonPath("$.buying.finance.completedSpentVnd").value(0))
                 .andExpect(jsonPath("$.buying.finance.heldAmountVnd").value(0))
@@ -139,31 +137,15 @@ class Wave7UserStatisticsIntegrationTest {
         LocalDateTime monthStart = now.withDayOfMonth(1).truncatedTo(ChronoUnit.DAYS);
         boolean midAgeInThisMonth = !midAge.isBefore(monthStart);
 
-        // 1. Listings của user: 1 AVAILABLE, 1 IN_TRANSACTION, 1 HIDDEN, 1 SOLD, và 1 AVAILABLE đã xóa mềm (phải loại trừ)
-        Long availListingId = insertListing(userId, categoryId, "Avail " + tag, "AVAILABLE", 0);
+        // 1. Listings của user: 2 AVAILABLE, 1 IN_TRANSACTION, 1 HIDDEN, 1 SOLD, và 1 AVAILABLE đã xóa mềm (phải loại trừ)
+        insertListing(userId, categoryId, "Avail " + tag, "AVAILABLE", 0);
+        insertListing(userId, categoryId, "Avail2 " + tag, "AVAILABLE", 0);
         insertListing(userId, categoryId, "InTx " + tag, "IN_TRANSACTION", 0);
         insertListing(userId, categoryId, "Hidden " + tag, "HIDDEN", 0);
         insertListing(userId, categoryId, "Sold " + tag, "SOLD", 0);
         insertListing(userId, categoryId, "Deleted " + tag, "AVAILABLE", 1);
 
-        // Bài của đối tác để user gửi yêu cầu mua
-        Long partnerListing1 = insertListing(partnerId, categoryId, "P1 " + tag, "AVAILABLE", 0);
-        Long partnerListing2 = insertListing(partnerId, categoryId, "P2 " + tag, "AVAILABLE", 0);
-        Long partnerListing3 = insertListing(partnerId, categoryId, "P3 " + tag, "AVAILABLE", 0);
-
-        // 2. Pending requests nhận được (user là seller): 2 PENDING còn hạn, 1 PENDING đã hết hạn, 1 REJECTED -> kỳ vọng = 2
-        insertPurchaseRequest(availListingId, partnerId, "PENDING", now.minusHours(2), now.plusHours(46));
-        insertPurchaseRequest(availListingId, partner2Id, "PENDING", now.minusHours(1), now.plusHours(47));
-        Long availListing2 = insertListing(userId, categoryId, "Avail2 " + tag, "AVAILABLE", 0);
-        insertPurchaseRequest(availListing2, partnerId, "PENDING", now.minusHours(60), now.minusHours(12)); // hết hạn -> loại trừ
-        insertPurchaseRequest(availListing2, partner2Id, "REJECTED", now.minusHours(5), now.plusHours(43));  // không PENDING -> loại trừ
-
-        // Pending requests đã gửi (user là buyer): 1 PENDING còn hạn, 1 PENDING đã hết hạn, 1 ACCEPTED -> kỳ vọng = 1
-        insertPurchaseRequest(partnerListing1, userId, "PENDING", now.minusHours(1), now.plusHours(47));
-        insertPurchaseRequest(partnerListing2, userId, "PENDING", now.minusHours(70), now.minusHours(22)); // hết hạn -> loại trừ
-        insertPurchaseRequest(partnerListing3, userId, "ACCEPTED", now.minusHours(4), now.plusHours(44));
-
-        // 3. Các đơn BÁN của user (seller_id = userId):
+        // 2. Các đơn BÁN của user (seller_id = userId):
         // S1 (recent): COMPLETED + SETTLED (tx=1_000_000, ship=25_000, fee=50_000, payout=950_000, cod=1_025_000)
         insertOrderWithListing(categoryId, userId, partnerId, "COMPLETED", "SETTLED", 1_000_000L, 25_000L, 50_000L, 950_000L, recent);
         // S2 (recent): DELIVERED + HELD (tx=200_000, ship=15_000, fee=10_000, payout=190_000, cod=215_000)
@@ -199,8 +181,6 @@ class Wave7UserStatisticsIntegrationTest {
         assertEquals(1L, all.selling().listings().inTransaction());
         assertEquals(1L, all.selling().listings().hidden());
         assertEquals(7L, all.selling().listings().sold());
-        assertEquals(2L, all.selling().pendingReceivedRequests());
-        assertEquals(1L, all.buying().pendingSentRequests());
 
         assertEquals(6L, all.selling().orders().total());
         assertEquals(1L, all.selling().orders().processing());
@@ -221,11 +201,9 @@ class Wave7UserStatisticsIntegrationTest {
         assertEquals(325_000L, all.buying().finance().heldAmountVnd());
         assertEquals(425_000L + 625_000L, all.buying().finance().refundedAmountVnd());
 
-        // --- Kiểm tra 7D (chỉ gồm recent: S1, S2, S5 và B1, B2; listings & pending vẫn là ảnh chụp hiện tại) ---
+        // --- Kiểm tra 7D (chỉ gồm recent: S1, S2, S5 và B1, B2; listings vẫn là ảnh chụp hiện tại) ---
         UserStatisticsResponse d7 = userStatisticsService.getMyStatistics(userId, "7D");
         assertEquals(expectedListingsTotal, d7.selling().listings().total());
-        assertEquals(2L, d7.selling().pendingReceivedRequests());
-        assertEquals(1L, d7.buying().pendingSentRequests());
 
         assertEquals(3L, d7.selling().orders().total());
         assertEquals(1L, d7.selling().orders().processing());
@@ -340,31 +318,6 @@ class Wave7UserStatisticsIntegrationTest {
         return kh.getKey().longValue();
     }
 
-    private Long insertPurchaseRequest(
-            Long listingId,
-            Long buyerId,
-            String status,
-            LocalDateTime createdAt,
-            LocalDateTime expiresAt
-    ) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Buyer', '0912345678', '10 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', ?, ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setString(3, status);
-            ps.setTimestamp(4, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(5, Timestamp.valueOf(expiresAt));
-            return ps;
-        }, kh);
-        return kh.getKey().longValue();
-    }
-
     private void insertOrderWithListing(
             Long categoryId,
             Long sellerId,
@@ -378,7 +331,6 @@ class Wave7UserStatisticsIntegrationTest {
             LocalDateTime createdAt
     ) {
         Long listingId = insertListing(sellerId, categoryId, "OrderListing " + randomTag(), "SOLD", 0);
-        Long prId = insertPurchaseRequest(listingId, buyerId, "ACCEPTED", createdAt, createdAt.plusHours(48));
 
         long codAmount = txPrice + shipFee;
         boolean deliveredOrMore = "DELIVERED".equals(status) || "COMPLETED".equals(status) || "RETURNED".equals(status);
@@ -393,36 +345,35 @@ class Wave7UserStatisticsIntegrationTest {
 
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, delivered_recorded_at, " +
                             "completed_at, cancel_code, canceled_at, cod_collected_at, cod_settled_at, cod_refunded_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, 5.00, ?, ?, 'Buyer', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, ?, ?, 5.00, ?, ?, 'Buyer', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
                             "'10 Lê Lợi', '0912345678', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, ?)"
             );
-            ps.setLong(1, prId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setLong(5, txPrice);
-            ps.setLong(6, shipFee);
-            ps.setLong(7, feeAmount);
-            ps.setLong(8, payoutAmount);
-            ps.setString(9, status);
-            ps.setString(10, codStatus);
-            ps.setLong(11, codAmount);
-            setTs(ps, 12, deliveredOrMore ? createdAt.plusMinutes(5) : null);
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setLong(4, txPrice);
+            ps.setLong(5, shipFee);
+            ps.setLong(6, feeAmount);
+            ps.setLong(7, payoutAmount);
+            ps.setString(8, status);
+            ps.setString(9, codStatus);
+            ps.setLong(10, codAmount);
+            setTs(ps, 11, deliveredOrMore ? createdAt.plusMinutes(5) : null);
+            setTs(ps, 12, deliveredOrMore ? createdAt.plusMinutes(10) : null);
             setTs(ps, 13, deliveredOrMore ? createdAt.plusMinutes(10) : null);
-            setTs(ps, 14, deliveredOrMore ? createdAt.plusMinutes(10) : null);
-            setTs(ps, 15, isCompleted ? createdAt.plusMinutes(15) : null);
-            if (cancelCode != null) ps.setString(16, cancelCode); else ps.setNull(16, java.sql.Types.VARCHAR);
-            setTs(ps, 17, isCanceled ? createdAt.plusMinutes(10) : null);
-            setTs(ps, 18, (isHeld || isSettled || isRefunded) ? createdAt.plusMinutes(10) : null);
-            setTs(ps, 19, isSettled ? createdAt.plusMinutes(20) : null);
-            setTs(ps, 20, isRefunded ? createdAt.plusMinutes(20) : null);
+            setTs(ps, 14, isCompleted ? createdAt.plusMinutes(15) : null);
+            if (cancelCode != null) ps.setString(15, cancelCode); else ps.setNull(15, java.sql.Types.VARCHAR);
+            setTs(ps, 16, isCanceled ? createdAt.plusMinutes(10) : null);
+            setTs(ps, 17, (isHeld || isSettled || isRefunded) ? createdAt.plusMinutes(10) : null);
+            setTs(ps, 18, isSettled ? createdAt.plusMinutes(20) : null);
+            setTs(ps, 19, isRefunded ? createdAt.plusMinutes(20) : null);
+            ps.setTimestamp(20, Timestamp.valueOf(createdAt));
             ps.setTimestamp(21, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(22, Timestamp.valueOf(createdAt));
-            ps.setString(23, paymentMethod);
+            ps.setString(22, paymentMethod);
             return ps;
         });
     }

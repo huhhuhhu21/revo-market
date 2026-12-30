@@ -1,4 +1,3 @@
-
 package com.revo.backend.order.service;
 
 import com.revo.backend.auth.entity.User;
@@ -33,7 +32,7 @@ import java.util.List;
 import java.util.Objects;
 
 @Service
-public class AdminReturnShippingService {
+public class ShipperReturnShippingService {
 
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
@@ -41,7 +40,7 @@ public class AdminReturnShippingService {
     private final NotificationRepository notificationRepository;
     private final OrderPaymentEmailService orderPaymentEmailService;
 
-    public AdminReturnShippingService(
+    public ShipperReturnShippingService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             UserRepository userRepository,
@@ -57,51 +56,29 @@ public class AdminReturnShippingService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminReturnShippingResponse complete(
-            Long adminId,
+            Long shipperId,
             String rawOrderId,
             AdminReturnShippingRequest request
     ) {
-        // 1. Kiểm tra dữ liệu đầu vào.
         Long orderId = parseOrderId(rawOrderId);
 
         if (request == null || request.actualAt() == null) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR
-            );
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        // 2. Kiểm tra quyền ADMIN hiện tại.
-        User admin = userRepository.findById(adminId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.FORBIDDEN
-                ));
+        requireActiveShipper(shipperId);
 
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
-            throw new BusinessException(
-                    ErrorCode.FORBIDDEN
-            );
-        }
-
-
-        // 3. Khóa Order trước.
+        // Khóa Order trước -> Listing sau.
         Order order = orderRepository
                 .findByIdForUpdate(orderId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
-        // 4. Sau đó mới khóa Listing.
+        verifyAssignedShipper(order, shipperId);
+
         ProductListing listing = listingRepository
-                .findByIdForUpdate(
-                        order.getListing().getId()
-                )
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
+                .findByIdForUpdate(order.getListing().getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
-
-        // 5. Chuẩn hóa thời gian về UTC, mili giây.
         LocalDateTime recordedAt =
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
@@ -112,97 +89,59 @@ public class AdminReturnShippingService {
                 .truncatedTo(ChronoUnit.MILLIS);
 
         if (actualAt.isAfter(recordedAt)) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_TIME_INVALID
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_TIME_INVALID);
         }
 
-        // 6. Kiểm tra sự kiện hoàn tất trước đó.
         List<String> completedTimes =
-                orderRepository.findReturnShippingCompletedTimes(
-                        orderId
-                );
+                orderRepository.findReturnShippingCompletedTimes(orderId);
 
         if (order.getStatus() == OrderStatus.CANCELED) {
             if (completedTimes.isEmpty()) {
-                // Đơn đã bị hủy trước khi tiếp nhận (không qua luồng chuyển hoàn)
                 throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
             }
-            if (Objects.equals(
-                    parseIsoTime(completedTimes.get(0)),
-                    actualAt
-            )) {
-                // Retry cùng thời điểm:
-                // không cập nhật hay gửi thông báo lần hai.
+            if (Objects.equals(parseIsoTime(completedTimes.get(0)), actualAt)) {
                 return buildResponse(order, listing);
             }
-
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_ALREADY_COMPLETED
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_ALREADY_COMPLETED);
         }
 
-        // Có sự kiện hoàn tất nhưng đơn chưa CANCELED:
-        // dữ liệu không nhất quán, không tự sửa.
         if (!completedTimes.isEmpty()) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_NOT_READY
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
         }
 
-        // 7. Chỉ xử lý đơn IN_TRANSIT, có tiếp nhận hàng.
         if (order.getStatus() != OrderStatus.IN_TRANSIT
                 || order.getPickedUpAt() == null
                 || order.getCanceledAt() != null) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_NOT_READY
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
         }
 
         if (actualAt.isBefore(order.getPickedUpAt())) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_TIME_INVALID
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_TIME_INVALID);
         }
 
-        // 8. Phải có sự kiện CANCEL_REQUESTED từ C10.
         List<Object[]> cancellationRows =
-                orderRepository.findReturnShippingCancellationBasis(
-                        orderId
-                );
+                orderRepository.findReturnShippingCancellationBasis(orderId);
 
         if (cancellationRows.isEmpty()) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING);
         }
 
         Object[] cancellation = cancellationRows.get(0);
 
         String actorType =
-                cancellation[0] == null
-                        ? null
-                        : cancellation[0].toString();
+                cancellation[0] == null ? null : cancellation[0].toString();
 
         Long originalActorId =
-                cancellation[1] instanceof Number number
-                        ? number.longValue()
-                        : null;
+                cancellation[1] instanceof Number number ? number.longValue() : null;
 
         String cancelReason =
-                cancellation[2] == null
-                        ? null
-                        : cancellation[2].toString();
+                cancellation[2] == null ? null : cancellation[2].toString();
 
         LocalDateTime cancelRequestedAt =
-                cancellation[3] == null
-                        ? null
-                        : parseIsoTime(cancellation[3].toString());
+                cancellation[3] == null ? null : parseIsoTime(cancellation[3].toString());
 
         Long adminActorId =
-                cancellation[4] instanceof Number number
-                        ? number.longValue()
-                        : null;
+                cancellation[4] instanceof Number number ? number.longValue() : null;
 
         String rawCancelCode =
                 cancellation.length > 5 && cancellation[5] != null
@@ -217,34 +156,32 @@ public class AdminReturnShippingService {
                 "SYSTEM".equals(actorType)
                         && originalActorId == null;
 
+        boolean shipperRequested =
+                "SHIPPER".equals(actorType)
+                        && originalActorId != null;
+
         boolean adminRequested =
                 "ADMIN".equals(actorType)
                         && adminActorId != null;
 
-        if ((!buyerRequested && !systemRequested && !adminRequested)
+        if ((!buyerRequested && !systemRequested && !shipperRequested && !adminRequested)
                 || cancelReason == null
                 || cancelReason.isBlank()
                 || cancelRequestedAt == null) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_CANCEL_BASIS_MISSING);
         }
 
-        // Không ghi nhận hàng về trước khi yêu cầu hủy.
         if (actualAt.isBefore(cancelRequestedAt)) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_TIME_INVALID
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_TIME_INVALID);
         }
 
-        // Giữ chính xác người khởi tạo (BUYER, ADMIN hoặc NULL nếu SYSTEM).
         User cancellationActor = buyerRequested
                 ? order.getBuyer()
-                : (adminRequested ? userRepository.getReferenceById(adminActorId) : null);
+                : (shipperRequested
+                        ? userRepository.getReferenceById(originalActorId)
+                        : (adminRequested ? userRepository.getReferenceById(adminActorId) : null));
 
-        // 10. Chuẩn hóa ghi chú.
         String note = request.note();
-
         if (note != null) {
             note = note.trim();
             if (note.isEmpty()) {
@@ -252,14 +189,9 @@ public class AdminReturnShippingService {
             }
         }
 
-        String actualIso =
-                actualAt.atOffset(ZoneOffset.UTC).toString();
+        String actualIso = actualAt.atOffset(ZoneOffset.UTC).toString();
+        String recordedIso = recordedAt.atOffset(ZoneOffset.UTC).toString();
 
-        String recordedIso =
-                recordedAt.atOffset(ZoneOffset.UTC).toString();
-
-        // 12. Có dấu vết giao/thu COD:
-        // tạo ngoại lệ DELIVERY và trả 409 sau commit.
         boolean deliveryConflict = order.getDeliveredAt() != null
                 || order.getCodSettledAt() != null
                 || order.getCodRefundedAt() != null
@@ -267,29 +199,17 @@ public class AdminReturnShippingService {
                 || orderRepository.countDeliveryEvidence(orderId) > 0;
 
         if (deliveryConflict) {
-            // Không tạo ngoại lệ: từ chối ngay, đơn/COD không thay đổi.
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_DELIVERY_CONFLICT
-            );
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_DELIVERY_CONFLICT);
         }
 
-        // 13. Kiểm tra bài gắn với đơn.
-        if (listing.getStatus()
-                != ListingStatus.IN_TRANSACTION) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_NOT_READY
-            );
+        if (listing.getStatus() != ListingStatus.IN_TRANSACTION) {
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
         }
 
-        // Đơn IN_TRANSIT không được có return_requests.
-        if (orderRepository.findReturnRequestId(orderId)
-                .isPresent()) {
-            throw new BusinessException(
-                    ErrorCode.RETURN_SHIPPING_NOT_READY
-            );
+        if (orderRepository.findReturnRequestId(orderId).isPresent()) {
+            throw new BusinessException(ErrorCode.RETURN_SHIPPING_NOT_READY);
         }
 
-        // 14. Cập nhật đơn và giải phóng bài.
         OrderCancelCode cancelCode = resolveCancelCode(rawCancelCode, actorType, cancelReason);
         boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.completeReturnShippingCancellation(
@@ -304,25 +224,20 @@ public class AdminReturnShippingService {
         orderRepository.saveAndFlush(order);
         listingRepository.saveAndFlush(listing);
 
-        // 15. Ghi lịch sử trong cùng transaction (kèm COD_REFUNDED nếu đơn ONLINE đã giữ tiền).
-        int updated =
-                orderRepository.appendReturnShippingCompletedEvent(
-                        orderId,
-                        actualIso,
-                        recordedIso,
-                        adminId,
-                        cancelReason,
-                        note,
-                        recordedAt
-                );
+        int updated = orderRepository.appendShipperReturnShippingCompletedEvent(
+                orderId,
+                actualIso,
+                recordedIso,
+                shipperId,
+                cancelReason,
+                note,
+                recordedAt
+        );
 
         if (updated != 1) {
-            throw new IllegalStateException(
-                    "Cannot record return shipping completion"
-            );
+            throw new IllegalStateException("Cannot record return shipping completion");
         }
 
-        // 16. Thông báo cho hai bên và ADMIN ACTIVE.
         List<Notification> notifications = new ArrayList<>();
 
         if (refundedOnline) {
@@ -338,64 +253,56 @@ public class AdminReturnShippingService {
             orderPaymentEmailService.scheduleOnlineOrderRefundedEmail(order, cancelReason);
         }
 
-        notifications.add(
-                Notification.returnShippingCompleted(
-                        order.getBuyer(),
-                        orderId,
-                        false
-                )
+        notifications.add(Notification.returnShippingCompleted(order.getBuyer(), orderId, false));
+        notifications.add(Notification.returnShippingCompleted(order.getSeller(), orderId, false));
+
+        List<User> admins = userRepository.findAllByRoleAndStatus(
+                User.Role.ADMIN,
+                User.Status.ACTIVE
         );
-
-        notifications.add(
-                Notification.returnShippingCompleted(
-                        order.getSeller(),
-                        orderId,
-                        false
-                )
-        );
-
-        List<User> admins = userRepository
-                .findAllByRoleAndStatus(
-                        User.Role.ADMIN,
-                        User.Status.ACTIVE
-                );
-
         for (User recipient : admins) {
-            notifications.add(
-                    Notification.returnShippingCompleted(
-                            recipient,
-                            orderId,
-                            true
-                    )
-            );
+            notifications.add(Notification.returnShippingCompleted(recipient, orderId, true));
         }
 
         notificationRepository.saveAll(notifications);
 
-        // 17. Trả dữ liệu sau khi hoàn tất.
         return buildResponse(order, listing);
+    }
+
+    private void requireActiveShipper(Long shipperId) {
+        if (shipperId == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        User shipper = userRepository.findById(shipperId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+        if (shipper.getRole() != User.Role.SHIPPER
+                || shipper.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private static void verifyAssignedShipper(Order order, Long shipperId) {
+        if (order.getShipper() != null) {
+            if (!Objects.equals(order.getShipper().getId(), shipperId)) {
+                throw new BusinessException(ErrorCode.ORDER_ASSIGNED_TO_OTHER_SHIPPER);
+            }
+        } else if (order.getStatus() == OrderStatus.IN_TRANSIT) {
+            throw new BusinessException(ErrorCode.ORDER_ASSIGNED_TO_OTHER_SHIPPER);
+        }
     }
 
     private AdminReturnShippingResponse buildResponse(
             Order order,
             ProductListing listing
     ) {
-        List<OrderDetailResponse.ShippingEvent> timeline =
-                new ArrayList<>();
-
-        for (Object[] row : orderRepository.findShippingTimeline(
-                order.getId()
-        )) {
+        List<OrderDetailResponse.ShippingEvent> timeline = new ArrayList<>();
+        for (Object[] row : orderRepository.findShippingTimeline(order.getId())) {
             timeline.add(
                     new OrderDetailResponse.ShippingEvent(
-                            row[0] == null
-                                    ? null
-                                    : row[0].toString(),
+                            row[0] == null ? null : row[0].toString(),
                             parseNullableIso(row[1]),
                             parseNullableIso(row[2]),
-                            row[3] == null
-                                    ? null
-                                    : row[3].toString()
+                            row[3] == null ? null : row[3].toString()
                     )
             );
         }
@@ -404,44 +311,30 @@ public class AdminReturnShippingService {
                 listing.getStatus() == ListingStatus.AVAILABLE
                         && !listing.isAdminHidden()
                         && !listing.isDeleted()
-                        && listing.getSeller().getStatus()
-                        == User.Status.ACTIVE;
+                        && listing.getSeller().getStatus() == User.Status.ACTIVE;
 
         return new AdminReturnShippingResponse(
                 order.getId(),
                 order.getBuyer().getId(),
                 order.getSeller().getId(),
+                order.getShipper() == null ? null : order.getShipper().getId(),
                 listing.getId(),
-
                 order.getStatus(),
                 order.getCodStatus(),
                 order.getTransactionPrice(),
-
                 utc(order.getPickedUpAt()),
                 utc(order.getDeliveredAt()),
                 utc(order.getCanceledAt()),
-
-                order.getCanceledBy() == null
-                        ? null
-                        : order.getCanceledBy().getId(),
-
+                order.getCanceledBy() == null ? null : order.getCanceledBy().getId(),
                 order.getCancelReason(),
-
                 listing.getStatus(),
                 publiclyVisible,
-
                 utc(order.getCreatedAt()),
                 utc(order.getUpdatedAt()),
-
                 timeline
         );
     }
 
-    /**
-     * Xác định cancel_code khi hoàn tất chuyển hoàn:
-     * Ưu tiên trường 'cancel_code' lưu trong sự kiện CANCEL_REQUESTED;
-     * nếu sự kiện cũ chưa có trường này thì fallback theo actor_type và cancel_reason.
-     */
     private static OrderCancelCode resolveCancelCode(
             String rawCancelCode,
             String actorType,
@@ -451,13 +344,13 @@ public class AdminReturnShippingService {
             try {
                 return OrderCancelCode.valueOf(rawCancelCode.trim());
             } catch (IllegalArgumentException ignored) {
-                // Fallback theo actor_type nếu dữ liệu JSON cũ chứa giá trị không hợp lệ.
+                // Fallback theo actor_type.
             }
         }
         if ("BUYER".equals(actorType)) {
             return OrderCancelCode.BUYER_CANCEL_IN_TRANSIT;
         }
-        if ("ADMIN".equals(actorType)) {
+        if ("SHIPPER".equals(actorType) || "ADMIN".equals(actorType)) {
             return OrderCancelCode.DELIVERY_FAILED;
         }
         if (cancelReason != null && cancelReason.contains("ADMIN ẩn")) {
@@ -468,11 +361,8 @@ public class AdminReturnShippingService {
 
     private static Long parseOrderId(String raw) {
         if (raw == null || !raw.matches("[0-9]+")) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_ORDER_ID
-            );
+            throw new BusinessException(ErrorCode.INVALID_ORDER_ID);
         }
-
         try {
             long value = Long.parseLong(raw);
             if (value > 0) {
@@ -481,25 +371,17 @@ public class AdminReturnShippingService {
         } catch (NumberFormatException ignored) {
             // Chuyển thành mã lỗi API chuẩn.
         }
-
-        throw new BusinessException(
-                ErrorCode.INVALID_ORDER_ID
-        );
+        throw new BusinessException(ErrorCode.INVALID_ORDER_ID);
     }
 
     private static OffsetDateTime utc(LocalDateTime value) {
-        return value == null
-                ? null
-                : value.atOffset(ZoneOffset.UTC);
+        return value == null ? null : value.atOffset(ZoneOffset.UTC);
     }
 
     private static LocalDateTime parseIsoTime(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new IllegalStateException(
-                    "Invalid shipping history timestamp"
-            );
+            throw new IllegalStateException("Invalid shipping history timestamp");
         }
-
         return OffsetDateTime.parse(raw)
                 .withOffsetSameInstant(ZoneOffset.UTC)
                 .toLocalDateTime()
@@ -509,7 +391,6 @@ public class AdminReturnShippingService {
     private static OffsetDateTime parseNullableIso(Object value) {
         return value == null
                 ? null
-                : parseIsoTime(value.toString())
-                .atOffset(ZoneOffset.UTC);
+                : parseIsoTime(value.toString()).atOffset(ZoneOffset.UTC);
     }
 }

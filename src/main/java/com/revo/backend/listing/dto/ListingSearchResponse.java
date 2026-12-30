@@ -21,7 +21,6 @@ public record ListingSearchResponse(
             ItemCondition itemCondition,
             ConditionGrade conditionGrade,
             String brand,
-            boolean allowNegotiation,
             CategoryCard category,
             String province,
             String ward,

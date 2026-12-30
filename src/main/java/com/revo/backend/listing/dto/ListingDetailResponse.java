@@ -33,7 +33,6 @@ public record ListingDetailResponse(
         String includedAccessories,
         boolean hasDefects,
         String knownDefects,
-        boolean allowNegotiation,
         String province,
         String ward,
 
@@ -45,9 +44,6 @@ public record ListingDetailResponse(
         String videoUrl,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
-
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        Long myPendingPurchaseRequestId,
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
         String hiddenReasonType,

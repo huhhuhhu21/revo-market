@@ -12,10 +12,10 @@ import com.revo.backend.listing.entity.WarrantyType;
 import com.revo.backend.listing.service.ListingService;
 import com.revo.backend.media.dto.MediaUploadResponse;
 import com.revo.backend.media.service.MediaService;
+import com.revo.backend.order.dto.CreateOrderRequest;
+import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.PaymentMethod;
-import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.service.PurchaseRequestService;
+import com.revo.backend.order.service.OrderService;
 import com.revo.backend.report.dto.CreateReportRequest;
 import com.revo.backend.report.dto.ReportResponse;
 import com.revo.backend.report.entity.ReportStatus;
@@ -73,7 +73,7 @@ class Wave2ContactLeakIntegrationTest {
     private ListingService listingService;
 
     @Autowired
-    private PurchaseRequestService purchaseRequestService;
+    private OrderService orderService;
 
     @Autowired
     private ReportService reportService;
@@ -123,7 +123,7 @@ class Wave2ContactLeakIntegrationTest {
     }
 
     @Test
-    void f03MasksContactLeakToTripleAsteriskAndPreservesCleanMessages() {
+    void f03BlocksContactLeakWithoutConsumingImagesAndPreservesCleanMessages() {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         Long senderId = insertActiveUser("Sender " + tag, "sender_" + tag + "@test.local", "0901" + randomDigits6());
         Long recipientId = insertActiveUser("Recipient " + tag, "recipient_" + tag + "@test.local", "0902" + randomDigits6());
@@ -132,8 +132,8 @@ class Wave2ContactLeakIntegrationTest {
         MediaUploadResponse uploaded = mediaService.upload(senderId, file, "CHAT_MESSAGE");
         String clientMessageId = UUID.randomUUID().toString();
 
-        // 1. Gửi tin nhắn chứa SĐT/zalo/địa chỉ -> gửi thành công và tự che thành ***
-        ChatService.SendResult maskedSent = chatService.sendMessage(
+        // 1. Gửi tin nhắn chứa SĐT/zalo/địa chỉ -> bị chặn 422 CONTACT_INFO_NOT_ALLOWED, không tiêu thụ ảnh
+        BusinessException leakEx = assertThrows(BusinessException.class, () -> chatService.sendMessage(
                 senderId,
                 new SendMessageRequest(
                         recipientId,
@@ -143,13 +143,11 @@ class Wave2ContactLeakIntegrationTest {
                         List.of(uploaded.uploadToken()),
                         null
                 )
-        );
-        assertTrue(maskedSent.created());
-        assertEquals("Nhắn *** hoặc qua *** Phạm Hùng nhé", maskedSent.body().message().textContent());
-        assertEquals(1, maskedSent.body().message().imageUrls().size());
-        verify(s3Client, times(1)).copyObject(any(CopyObjectRequest.class));
+        ));
+        assertEquals(ErrorCode.CONTACT_INFO_NOT_ALLOWED, leakEx.getErrorCode());
+        verify(s3Client, never()).copyObject(any(CopyObjectRequest.class));
 
-        // 2. Tin nhắn hợp lệ giữ nguyên nội dung không bị che
+        // 2. Tin nhắn hợp lệ giữ nguyên nội dung và dùng lại được uploadToken ảnh cũ
         String cleanText = "Máy mới 9/10, mua ngày 15/12/2025, có chuyển khoản qua VNPay được không?";
         ChatService.SendResult sent = chatService.sendMessage(
                 senderId,
@@ -158,12 +156,14 @@ class Wave2ContactLeakIntegrationTest {
                         null,
                         UUID.randomUUID().toString(),
                         cleanText,
-                        List.of(),
+                        List.of(uploaded.uploadToken()),
                         null
                 )
         );
         assertTrue(sent.created());
         assertEquals(cleanText, sent.body().message().textContent());
+        assertEquals(1, sent.body().message().imageUrls().size());
+        verify(s3Client, times(1)).copyObject(any(CopyObjectRequest.class));
     }
 
     @Test
@@ -191,7 +191,6 @@ class Wave2ContactLeakIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -215,7 +214,6 @@ class Wave2ContactLeakIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -240,7 +238,6 @@ class Wave2ContactLeakIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -278,36 +275,34 @@ class Wave2ContactLeakIntegrationTest {
         Long categoryId = insertCategory("Cat " + tag);
         Long listingId = insertAvailableListing(sellerId, categoryId, "Tai nghe Sony");
 
-        // C01 chặn note chứa zalo / SĐT
-        BusinessException badNoteEx = assertThrows(BusinessException.class, () -> purchaseRequestService.create(
+        // Đặt mua trực tiếp chặn note chứa zalo / SĐT
+        BusinessException badNoteEx = assertThrows(BusinessException.class, () -> orderService.createOrder(
                 buyerId,
-                new CreatePurchaseRequestRequest(
+                new CreateOrderRequest(
                         listingId,
-                        950_000L,
                         PaymentMethod.COD,
-                        "Nhắn zalo 0912345678 trước khi giao",
                         "Nguyễn Văn Mua",
                         "0912345678",
                         "Số nhà 45/2/3 đường Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        "Nhắn zalo 0912345678 trước khi giao"
                 )
         ));
         assertEquals(ErrorCode.CONTACT_INFO_NOT_ALLOWED, badNoteEx.getErrorCode());
 
-        // C01 cho phép deliveryAddressLine & recipientPhone chính thức khi note sạch
-        PurchaseRequestResponse created = purchaseRequestService.create(
+        // Đặt mua trực tiếp cho phép deliveryAddressLine & recipientPhone chính thức khi note sạch
+        OrderDetailResponse created = orderService.createOrder(
                 buyerId,
-                new CreatePurchaseRequestRequest(
+                new CreateOrderRequest(
                         listingId,
-                        950_000L,
                         PaymentMethod.ONLINE,
-                        "Mình thanh toán VNPay trên app rồi, giao đường xa nhớ bọc kỹ",
                         "Nguyễn Văn Mua",
                         "0912345678",
                         "Số nhà 45/2/3 đường Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        "Mình thanh toán VNPay trên app rồi, giao đường xa nhớ bọc kỹ"
                 )
         );
         assertNotNull(created.id());

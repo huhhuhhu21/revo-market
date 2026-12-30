@@ -43,7 +43,7 @@ class AdminPickupServiceTest {
     private NotificationRepository notificationRepository;
     private UserRepository userRepository;
     private OrderPaymentEmailService orderPaymentEmailService;
-    private AdminPickupService service;
+    private ShipperPickupService service;
 
     @BeforeEach
     void setUp() {
@@ -54,9 +54,9 @@ class AdminPickupServiceTest {
         orderPaymentEmailService = mock(OrderPaymentEmailService.class);
 
         OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(
-                2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L
+                2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L, 15L
         );
-        service = new AdminPickupService(
+        service = new ShipperPickupService(
                 orderRepository,
                 listingRepository,
                 notificationRepository,
@@ -68,7 +68,7 @@ class AdminPickupServiceTest {
 
     @Test
     void shouldCancelCodOrderAndReleaseListingWhenPickupFailed() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(50L, seller, ListingStatus.IN_TRANSACTION);
@@ -78,14 +78,14 @@ class AdminPickupServiceTest {
                 100L, listing, buyer, seller, PaymentMethod.COD, CodStatus.NOT_COLLECTED, createdAt, null
         );
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(orderRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(order));
         when(listingRepository.findByIdForUpdate(50L)).thenReturn(Optional.of(listing));
-        when(orderRepository.appendAdminPickupFailedEvents(eq(100L), anyString(), anyString(), eq(1L), eq("Người bán không nghe máy 3 lần"), any()))
+        when(orderRepository.appendShipperPickupFailedEvents(eq(100L), anyString(), anyString(), eq(1L), eq("Người bán không nghe máy 3 lần"), any()))
                 .thenReturn(1);
         mockResponseQueries(100L, List.of(
-                new Object[]{"PICKUP_FAILED", createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), "ADMIN"},
-                new Object[]{"ORDER_CANCELED", createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), "ADMIN"}
+                new Object[]{"PICKUP_FAILED", createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), "SHIPPER"},
+                new Object[]{"ORDER_CANCELED", createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), createdAt.plusHours(1).atOffset(ZoneOffset.UTC).toString(), "SHIPPER"}
         ));
 
         OffsetDateTime actualAt = createdAt.plusHours(1).atOffset(ZoneOffset.UTC);
@@ -96,11 +96,13 @@ class AdminPickupServiceTest {
         );
 
         assertEquals(100L, response.id());
+        assertEquals(1L, response.shipperId());
         assertEquals(OrderStatus.CANCELED, response.status());
         assertEquals(CodStatus.NO_COLLECTION, response.codStatus());
         assertEquals(OrderCancelCode.PICKUP_FAILED, order.getCancelCode());
         assertEquals("Người bán không nghe máy 3 lần", order.getCancelReason());
-        assertEquals(admin, order.getCanceledBy());
+        assertEquals(shipper, order.getCanceledBy());
+        assertEquals(shipper, order.getShipper());
         assertNotNull(order.getCanceledAt());
         assertNull(order.getCodRefundedAt());
         assertEquals(ListingStatus.AVAILABLE, listing.getStatus());
@@ -120,7 +122,7 @@ class AdminPickupServiceTest {
 
     @Test
     void shouldRefundHeldOnlineOrderWhenPickupFailed() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(51L, seller, ListingStatus.IN_TRANSACTION);
@@ -131,10 +133,10 @@ class AdminPickupServiceTest {
                 101L, listing, buyer, seller, PaymentMethod.ONLINE, CodStatus.HELD, createdAt, paidAt
         );
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(orderRepository.findByIdForUpdate(101L)).thenReturn(Optional.of(order));
         when(listingRepository.findByIdForUpdate(51L)).thenReturn(Optional.of(listing));
-        when(orderRepository.appendAdminPickupFailedEvents(eq(101L), anyString(), anyString(), eq(1L), eq("Người bán từ chối bàn giao hàng"), any()))
+        when(orderRepository.appendShipperPickupFailedEvents(eq(101L), anyString(), anyString(), eq(1L), eq("Người bán từ chối bàn giao hàng"), any()))
                 .thenReturn(1);
         when(orderRepository.appendCodRefundedEvent(eq(101L), eq(2L), eq(1_025_000L), anyString(), eq("Người bán từ chối bàn giao hàng"), any()))
                 .thenReturn(1);
@@ -168,8 +170,8 @@ class AdminPickupServiceTest {
     }
 
     @Test
-    void shouldBeIdempotentForSameAdminAndReason() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+    void shouldBeIdempotentForSameShipperAndReason() {
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(52L, seller, ListingStatus.AVAILABLE);
@@ -178,9 +180,9 @@ class AdminPickupServiceTest {
         Order order = makePendingPickupOrder(
                 102L, listing, buyer, seller, PaymentMethod.COD, CodStatus.NOT_COLLECTED, createdAt, null
         );
-        order.cancelBeforePickup(admin, OrderCancelCode.PICKUP_FAILED, "Không liên lạc được", createdAt.plusHours(1));
+        order.cancelBeforePickup(shipper, OrderCancelCode.PICKUP_FAILED, "Không liên lạc được", createdAt.plusHours(1));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(orderRepository.findByIdForUpdate(102L)).thenReturn(Optional.of(order));
         mockResponseQueries(102L, List.of());
 
@@ -198,7 +200,7 @@ class AdminPickupServiceTest {
 
     @Test
     void shouldRejectConflictWhenAlreadyPickupFailedWithDifferentReason() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(53L, seller, ListingStatus.AVAILABLE);
@@ -207,9 +209,9 @@ class AdminPickupServiceTest {
         Order order = makePendingPickupOrder(
                 103L, listing, buyer, seller, PaymentMethod.COD, CodStatus.NOT_COLLECTED, createdAt, null
         );
-        order.cancelBeforePickup(admin, OrderCancelCode.PICKUP_FAILED, "Lý do cũ", createdAt.plusHours(1));
+        order.cancelBeforePickup(shipper, OrderCancelCode.PICKUP_FAILED, "Lý do cũ", createdAt.plusHours(1));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(orderRepository.findByIdForUpdate(103L)).thenReturn(Optional.of(order));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.markPickupFailed(
@@ -222,7 +224,8 @@ class AdminPickupServiceTest {
 
     @Test
     void shouldRejectWhenAlreadyPickedUpInTransit() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
+        User otherShipper = makeUser(8L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(54L, seller, ListingStatus.IN_TRANSACTION);
@@ -231,9 +234,10 @@ class AdminPickupServiceTest {
         Order order = makePendingPickupOrder(
                 104L, listing, buyer, seller, PaymentMethod.COD, CodStatus.NOT_COLLECTED, createdAt, null
         );
-        order.recordPickedUp(createdAt.plusHours(1), createdAt.plusHours(1));
+        order.recordPickedUp(shipper, createdAt.plusHours(1), createdAt.plusHours(1));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
+        when(userRepository.findById(8L)).thenReturn(Optional.of(otherShipper));
         when(orderRepository.findByIdForUpdate(104L)).thenReturn(Optional.of(order));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.markPickupFailed(
@@ -242,11 +246,18 @@ class AdminPickupServiceTest {
                 new AdminPickupFailedRequest(createdAt.plusHours(2).atOffset(ZoneOffset.UTC), "Hủy lấy hàng")
         ));
         assertEquals(ErrorCode.PICKUP_ALREADY_RECORDED, ex.getErrorCode());
+
+        BusinessException otherEx = assertThrows(BusinessException.class, () -> service.markPickupFailed(
+                8L,
+                "104",
+                new AdminPickupFailedRequest(createdAt.plusHours(2).atOffset(ZoneOffset.UTC), "Hủy lấy hàng")
+        ));
+        assertEquals(ErrorCode.ORDER_ASSIGNED_TO_OTHER_SHIPPER, otherEx.getErrorCode());
     }
 
     @Test
     void shouldRejectInvalidActualAtBeforePickupBaseOrInFuture() {
-        User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE);
+        User shipper = makeUser(1L, User.Role.SHIPPER, User.Status.ACTIVE);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE);
         ProductListing listing = makeListing(55L, seller, ListingStatus.IN_TRANSACTION);
@@ -256,7 +267,7 @@ class AdminPickupServiceTest {
                 105L, listing, buyer, seller, PaymentMethod.COD, CodStatus.NOT_COLLECTED, createdAt, null
         );
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(shipper));
         when(orderRepository.findByIdForUpdate(105L)).thenReturn(Optional.of(order));
 
         BusinessException beforeCreated = assertThrows(BusinessException.class, () -> service.markPickupFailed(
@@ -292,6 +303,14 @@ class AdminPickupServiceTest {
                 9L, "106", new AdminPickupFailedRequest(OffsetDateTime.now(ZoneOffset.UTC), "Lý do")
         ));
         assertEquals(ErrorCode.FORBIDDEN, forbidden.getErrorCode());
+
+        // ADMIN cũng bị chặn sau khi tách quyền SHIPPER.
+        User admin = makeUser(10L, User.Role.ADMIN, User.Status.ACTIVE);
+        when(userRepository.findById(10L)).thenReturn(Optional.of(admin));
+        BusinessException adminForbidden = assertThrows(BusinessException.class, () -> service.markPickupFailed(
+                10L, "106", new AdminPickupFailedRequest(OffsetDateTime.now(ZoneOffset.UTC), "Lý do")
+        ));
+        assertEquals(ErrorCode.FORBIDDEN, adminForbidden.getErrorCode());
     }
 
     private void mockResponseQueries(Long orderId, List<Object[]> timeline) {

@@ -19,7 +19,6 @@ public record ListingSuggestionResponse(
         String includedAccessories,
         Boolean hasDefects,
         String knownDefects,
-        Boolean allowNegotiation,
         List<String> warnings
 ) {
     public record SuggestedCategory(

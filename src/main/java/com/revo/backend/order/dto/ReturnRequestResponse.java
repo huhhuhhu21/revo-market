@@ -19,6 +19,7 @@ public record ReturnRequestResponse(
 
         OffsetDateTime createdAt,
         Long processedBy,
+        Long returnShipperId,
         OffsetDateTime processedAt,
         String adminReason,
 

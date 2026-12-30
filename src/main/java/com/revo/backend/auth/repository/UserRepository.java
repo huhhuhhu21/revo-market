@@ -16,6 +16,8 @@ public interface UserRepository
 
     boolean existsByEmail(String email);
 
+    boolean existsByPhone(String phone);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :userId")
     Optional<User> findByIdForUpdate(

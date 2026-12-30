@@ -39,27 +39,31 @@ public class Notification {
 
     protected Notification() {}
 
-    public static Notification purchaseRequestReceived(User seller, Long requestId) {
-        Notification notification = new Notification();
-        notification.user = seller;
-        notification.type = "PURCHASE_REQUEST_RECEIVED";
-        notification.content = "Bạn có một yêu cầu mua mới.";
-        notification.refType = "PURCHASE_REQUEST";
-        notification.refId = requestId;
-        return notification;
-    }
-
-    public static Notification instantBuyOrderCreated(
+    public static Notification orderCreatedOnline(
             User seller,
             Long orderId,
             String durationText
     ) {
         Notification notification = new Notification();
         notification.user = seller;
-        notification.type = "INSTANT_BUY_ORDER_CREATED";
+        notification.type = "ORDER_CREATED";
         notification.content =
-                "Có người mua đặt mua ngay đúng giá niêm yết. "
+                "Bạn có đơn hàng mới đúng giá niêm yết. "
                         + "Đơn hàng đang chờ thanh toán trực tuyến trong " + durationText + ".";
+        notification.refType = "ORDER";
+        notification.refId = orderId;
+        return notification;
+    }
+
+    public static Notification orderCreatedCod(
+            User seller,
+            Long orderId
+    ) {
+        Notification notification = new Notification();
+        notification.user = seller;
+        notification.type = "ORDER_CREATED";
+        notification.content =
+                "Bạn có đơn hàng COD mới. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.";
         notification.refType = "ORDER";
         notification.refId = orderId;
         return notification;
@@ -73,22 +77,6 @@ public class Notification {
     public String getRefType() { return refType; }
     public LocalDateTime getReadAt() { return readAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
-
-    public static Notification purchaseRequestUpdated(
-            User buyer,
-            Long requestId,
-            String content
-    ) {
-        Notification notification = new Notification();
-
-        notification.user = buyer;
-        notification.type = "PURCHASE_REQUEST_UPDATED";
-        notification.content = content;
-        notification.refType = "PURCHASE_REQUEST";
-        notification.refId = requestId;
-
-        return notification;
-    }
 
 
     public static Notification orderCancellation(
@@ -514,21 +502,6 @@ public class Notification {
                         + "hoàn tất các nghĩa vụ được phép.";
         n.refType = "ACCOUNT_RESTRICTION";
         n.refId = restrictionId;
-        return n;
-    }
-
-    public static Notification requestEndedByRestriction(
-            User recipient,
-            Long requestId
-    ) {
-        Notification n = new Notification();
-        n.user = recipient;
-        n.type = "PURCHASE_REQUEST_UPDATED";
-        n.content =
-                "Yêu cầu mua đã kết thúc do một "
-                        + "tài khoản liên quan bị hạn chế.";
-        n.refType = "PURCHASE_REQUEST";
-        n.refId = requestId;
         return n;
     }
 

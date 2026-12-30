@@ -3,7 +3,6 @@ package com.revo.backend.order.entity;
 import com.revo.backend.auth.entity.User;
 import com.revo.backend.listing.entity.ProductListing;
 import com.revo.backend.order.service.PlatformFeeService;
-import com.revo.backend.purchase.entity.PurchaseRequest;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -18,10 +17,6 @@ public class Order {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "purchase_request_id", nullable = false)
-    private PurchaseRequest purchaseRequest;
-
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "listing_id", nullable = false)
     private ProductListing listing;
@@ -33,6 +28,10 @@ public class Order {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "seller_id", nullable = false)
     private User seller;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "shipper_id")
+    private User shipper;
 
     @Column(name = "transaction_price", nullable = false)
     private Long transactionPrice;
@@ -66,6 +65,9 @@ public class Order {
 
     @Column(name = "delivery_ward", nullable = false, length = 100)
     private String deliveryWard;
+
+    @Column(name = "note", length = 2000)
+    private String note;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 24)
@@ -129,8 +131,8 @@ public class Order {
         return id;
     }
 
-    public PurchaseRequest getPurchaseRequest() {
-        return purchaseRequest;
+    public String getNote() {
+        return note;
     }
 
     public OrderStatus getStatus() {
@@ -179,6 +181,10 @@ public class Order {
 
     public User getSeller() {
         return seller;
+    }
+
+    public User getShipper() {
+        return shipper;
     }
 
     public LocalDateTime getUpdatedAt() {
@@ -265,36 +271,47 @@ public class Order {
         return paymentMethod;
     }
 
-    public static Order fromAcceptedRequest(
-            PurchaseRequest request,
+    public static Order createDirect(
+            ProductListing listing,
+            User buyer,
             User seller,
+            long shippingFee,
             PlatformFeeService.PlatformFeeBreakdown fee,
+            String recipientName,
+            String recipientPhone,
+            String deliveryAddressLine,
+            String deliveryProvince,
+            String deliveryWard,
+            String note,
+            PaymentMethod paymentMethod,
             LocalDateTime now,
             long paymentMinutes
     ) {
+        Objects.requireNonNull(listing, "listing must not be null");
+        Objects.requireNonNull(buyer, "buyer must not be null");
+        Objects.requireNonNull(seller, "seller must not be null");
         Objects.requireNonNull(fee, "platform fee breakdown must not be null");
-        long shippingFee = request.getShippingFee() == null ? 0L : request.getShippingFee();
         if (shippingFee < 0L) {
-            throw new IllegalStateException("PurchaseRequest shippingFee must be >= 0");
+            throw new IllegalStateException("Order shippingFee must be >= 0");
         }
 
         Order order = new Order();
-        order.purchaseRequest = request;
-        order.listing = request.getListing();
-        order.buyer = request.getBuyer();
+        order.listing = listing;
+        order.buyer = buyer;
         order.seller = seller;
-        order.transactionPrice = request.getOfferedPrice();
-        order.paymentMethod = request.getPaymentMethod();
+        order.transactionPrice = listing.getListedPrice();
+        order.paymentMethod = paymentMethod == null ? PaymentMethod.COD : paymentMethod;
         order.shippingFee = shippingFee;
-        order.codAmount = Math.addExact(request.getOfferedPrice(), order.shippingFee);
+        order.codAmount = Math.addExact(order.transactionPrice, order.shippingFee);
         order.platformFeeRate = fee.ratePercent();
         order.platformFeeAmount = fee.feeAmount();
         order.sellerPayoutAmount = fee.sellerPayoutAmount();
-        order.recipientName = request.getRecipientName();
-        order.recipientPhone = request.getRecipientPhone();
-        order.deliveryAddressLine = request.getDeliveryAddressLine();
-        order.deliveryProvince = request.getDeliveryProvince();
-        order.deliveryWard = request.getDeliveryWard();
+        order.recipientName = recipientName;
+        order.recipientPhone = recipientPhone;
+        order.deliveryAddressLine = deliveryAddressLine;
+        order.deliveryProvince = deliveryProvince;
+        order.deliveryWard = deliveryWard;
+        order.note = note;
         if (order.paymentMethod == PaymentMethod.ONLINE) {
             order.status = OrderStatus.PENDING_PAYMENT;
             order.paymentExpiresAt = now.plusMinutes(paymentMinutes);
@@ -347,6 +364,11 @@ public class Order {
             this.codStatus = CodStatus.NO_COLLECTION;
         }
         this.canceledBy = actor;
+        if (cancelCode == OrderCancelCode.PICKUP_FAILED
+                && actor != null
+                && actor.getRole() == User.Role.SHIPPER) {
+            this.shipper = actor;
+        }
         this.cancelCode = cancelCode;
         this.cancelReason = reason;
         this.canceledAt = now;
@@ -354,7 +376,11 @@ public class Order {
     }
 
 
-    public void recordPickedUp(LocalDateTime actualAt, LocalDateTime recordedAt) {
+    public void recordPickedUp(User shipper, LocalDateTime actualAt, LocalDateTime recordedAt) {
+        Objects.requireNonNull(shipper, "shipper must not be null");
+        if (shipper.getRole() != User.Role.SHIPPER) {
+            throw new IllegalStateException("Pickup actor must have SHIPPER role");
+        }
         boolean validCod = (paymentMethod == PaymentMethod.COD
                 && codStatus == CodStatus.NOT_COLLECTED)
                 || (paymentMethod == PaymentMethod.ONLINE
@@ -363,6 +389,7 @@ public class Order {
         if (status != OrderStatus.PENDING_PICKUP || pickedUpAt != null || !validCod) {
             throw new IllegalStateException("Order is not ready for pickup");
         }
+        this.shipper = shipper;
         this.pickedUpAt = actualAt;
         this.status = OrderStatus.IN_TRANSIT;
         this.updatedAt = recordedAt;

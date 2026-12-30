@@ -334,8 +334,8 @@ class AdminUserListIntegrationTest {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO product_listings (seller_id, category_id, title, description, listed_price, item_condition, " +
-                            "condition_grade, warranty_type, has_defects, allow_negotiation, province, ward, status, is_admin_hidden, is_deleted) " +
-                            "VALUES (?, ?, 'Sản phẩm test', 'Mô tả test', 500000, 'USED', 'GOOD', 'NONE', 0, 1, " +
+                            "condition_grade, warranty_type, has_defects, province, ward, status, is_admin_hidden, is_deleted) " +
+                            "VALUES (?, ?, 'Sản phẩm test', 'Mô tả test', 500000, 'USED', 'GOOD', 'NONE', 0, " +
                             "'Thành phố Hồ Chí Minh', 'Phường Bến Thành', ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS
             );
@@ -414,44 +414,27 @@ class AdminUserListIntegrationTest {
     private Long insertOrderForComplaint(Long categoryId, Long sellerId, Long buyerId, LocalDateTime base) {
         Long listingId = insertListing(sellerId, categoryId, "SOLD", 0, 0);
 
-        KeyHolder prKh = new GeneratedKeyHolder();
+        KeyHolder orderKh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 500000, 25000, 'Test', '0912345678', '10 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'ACCEPTED', ?, ?, 'COD')",
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                            "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
+                            "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, delivered_recorded_at, " +
+                            "completed_at, cod_collected_at, shipping_history, created_at, updated_at, payment_method) " +
+                            "VALUES (?, ?, ?, 500000, 25000, 5.00, 25000, 475000, 'Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
+                            "'10 Lê Lợi', '0912345678', 'COMPLETED', 'HELD', 525000, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')",
                     Statement.RETURN_GENERATED_KEYS
             );
             ps.setLong(1, listingId);
             ps.setLong(2, buyerId);
-            ps.setTimestamp(3, Timestamp.valueOf(base));
-            ps.setTimestamp(4, Timestamp.valueOf(base.plusHours(48)));
-            return ps;
-        }, prKh);
-        Long prId = prKh.getKey().longValue();
-
-        KeyHolder orderKh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
-                            "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
-                            "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, delivered_recorded_at, " +
-                            "completed_at, cod_collected_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 500000, 25000, 5.00, 25000, 475000, 'Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
-                            "'10 Lê Lợi', '0912345678', 'COMPLETED', 'HELD', 525000, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, prId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setTimestamp(5, Timestamp.valueOf(base.plusHours(1)));
+            ps.setLong(3, sellerId);
+            ps.setTimestamp(4, Timestamp.valueOf(base.plusHours(1)));
+            ps.setTimestamp(5, Timestamp.valueOf(base.plusHours(2)));
             ps.setTimestamp(6, Timestamp.valueOf(base.plusHours(2)));
-            ps.setTimestamp(7, Timestamp.valueOf(base.plusHours(2)));
-            ps.setTimestamp(8, Timestamp.valueOf(base.plusHours(3)));
-            ps.setTimestamp(9, Timestamp.valueOf(base.plusHours(2)));
+            ps.setTimestamp(7, Timestamp.valueOf(base.plusHours(3)));
+            ps.setTimestamp(8, Timestamp.valueOf(base.plusHours(2)));
+            ps.setTimestamp(9, Timestamp.valueOf(base));
             ps.setTimestamp(10, Timestamp.valueOf(base));
-            ps.setTimestamp(11, Timestamp.valueOf(base));
             return ps;
         }, orderKh);
         return orderKh.getKey().longValue();

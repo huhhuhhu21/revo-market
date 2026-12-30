@@ -14,7 +14,6 @@ public record UserStatisticsResponse(
 ) {
     public record SellingStats(
             ListingStats listings,
-            long pendingReceivedRequests,
             OrderGroupStats orders,
             SellingFinanceStats finance
     ) {}
@@ -43,7 +42,6 @@ public record UserStatisticsResponse(
     ) {}
 
     public record BuyingStats(
-            long pendingSentRequests,
             OrderGroupStats orders,
             BuyingFinanceStats finance
     ) {}

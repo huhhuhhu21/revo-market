@@ -17,7 +17,7 @@ import java.util.List;
 public class User {
 
     public enum Role {
-        USER, ADMIN
+        USER, ADMIN, SHIPPER
     }
 
     public enum Status {
@@ -100,6 +100,23 @@ public class User {
         this.email = email;
         this.phone = phone;
         this.passwordHash = passwordHash;
+    }
+
+    /**
+     * Chỉ ADMIN tạo tài khoản SHIPPER nội bộ; mặc định kích hoạt sẵn và đã xác minh thông tin liên hệ.
+     */
+    public static User createShipper(
+            String fullName,
+            String email,
+            String phone,
+            String passwordHash
+    ) {
+        User user = new User(fullName, email, phone, passwordHash);
+        user.role = Role.SHIPPER;
+        user.status = Status.ACTIVE;
+        user.emailVerified = true;
+        user.phoneVerified = true;
+        return user;
     }
 
     public String getAvatarUrl() {
@@ -281,6 +298,16 @@ public class User {
         }
 
         this.status = Status.ACTIVE;
+    }
+
+    public void updateShipperStatus(Status newStatus) {
+        if (role != Role.SHIPPER
+                || (newStatus != Status.ACTIVE && newStatus != Status.RESTRICTED)) {
+            throw new IllegalStateException(
+                    "Only SHIPPER accounts can switch between ACTIVE and RESTRICTED"
+            );
+        }
+        this.status = newStatus;
     }
 
 

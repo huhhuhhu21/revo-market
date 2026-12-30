@@ -12,8 +12,6 @@ import com.revo.backend.order.entity.CodStatus;
 import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.ReturnStatus;
 import com.revo.backend.order.repository.OrderRepository;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.service.PurchaseRequestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,7 +62,7 @@ import static org.mockito.Mockito.when;
 class Wave1DeliveredAndReturnIntegrationTest {
 
     @Autowired
-    private AdminDeliveryService adminDeliveryService;
+    private ShipperDeliveryService shipperDeliveryService;
 
     @Autowired
     private AutoCompletionService autoCompletionService;
@@ -77,9 +75,6 @@ class Wave1DeliveredAndReturnIntegrationTest {
 
     @Autowired
     private ReturnRequestService returnRequestService;
-
-    @Autowired
-    private PurchaseRequestService purchaseRequestService;
 
     @Autowired
     private MediaService mediaService;
@@ -137,9 +132,8 @@ class Wave1DeliveredAndReturnIntegrationTest {
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime createdAt = now.minusHours(5);
-        Long requestId = insertPurchaseRequest(listingId, restrictedBuyerId, "0912345678", "123 Lê Lợi", createdAt);
         Long orderId = insertDeliveredOrder(
-                requestId, listingId, restrictedBuyerId, sellerId,
+                listingId, restrictedBuyerId, sellerId,
                 "DELIVERED", createdAt, createdAt.plusHours(1),
                 now.minusHours(2), now.minusHours(1), null,
                 "0912345678", "123 Lê Lợi"
@@ -194,7 +188,7 @@ class Wave1DeliveredAndReturnIntegrationTest {
     @Test
     void d05WithBackdatedActualAtPreserves48hWindowForAutoCompleteAndD01InRealMySql() {
         String tag = UUID.randomUUID().toString().substring(0, 8);
-        Long adminId = insertUser("ADMIN", "ACTIVE", 1, "Admin " + tag, "admin_" + tag + "@test.local");
+        Long shipperId = insertUser("SHIPPER", "ACTIVE", 1, "Shipper " + tag, "shipper_" + tag + "@test.local");
         Long sellerId = insertUser("USER", "ACTIVE", 1, "Seller " + tag, "seller_" + tag + "@test.local");
         Long buyerId = insertUser("USER", "ACTIVE", 1, "Buyer " + tag, "buyer_" + tag + "@test.local");
         Long categoryId = insertCategory("Cat " + tag);
@@ -203,15 +197,14 @@ class Wave1DeliveredAndReturnIntegrationTest {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime createdAt = now.minusHours(60);
         LocalDateTime pickedUpAt = now.minusHours(55);
-        Long requestId = insertPurchaseRequest(listingId, buyerId, "0912345678", "123 Lê Lợi", createdAt);
-        Long orderId = insertInTransitCodOrder(requestId, listingId, buyerId, sellerId, createdAt, pickedUpAt);
+        Long orderId = insertInTransitCodOrder(listingId, buyerId, sellerId, shipperId, createdAt, pickedUpAt);
 
-        // ADMIN gọi D05 với actualAt lùi quá khứ 50 giờ so với thời điểm hiện tại
+        // SHIPPER gọi D05 với actualAt lùi quá khứ 50 giờ so với thời điểm hiện tại
         LocalDateTime backdatedActualAt = now.minusHours(50);
         LocalDateTime beforeDeliver = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1).truncatedTo(ChronoUnit.MILLIS);
 
-        AdminDeliveryResponse delivered = adminDeliveryService.deliver(
-                adminId,
+        AdminDeliveryResponse delivered = shipperDeliveryService.deliver(
+                shipperId,
                 String.valueOf(orderId),
                 new AdminDeliveryRequest(backdatedActualAt.atOffset(ZoneOffset.UTC), "Ghi nhận giao hàng muộn")
         );
@@ -264,9 +257,8 @@ class Wave1DeliveredAndReturnIntegrationTest {
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime createdAt = now.minusHours(90);
-        Long requestId = insertPurchaseRequest(listingId, buyerId, "0912345678", "123 Lê Lợi", createdAt);
         Long orderId = insertDeliveredOrder(
-                requestId, listingId, buyerId, sellerId,
+                listingId, buyerId, sellerId,
                 "COMPLETED", createdAt, now.minusHours(85),
                 now.minusHours(80), now.minusHours(20), now.minusHours(19),
                 "0912345678", "123 Lê Lợi"
@@ -292,25 +284,12 @@ class Wave1DeliveredAndReturnIntegrationTest {
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime createdAt = now.minusHours(3);
-        Long requestId = insertPurchaseRequest(listingId, buyerId, "0912345678", "123 Lê Lợi, Tầng 2", createdAt);
         Long orderId = insertDeliveredOrder(
-                requestId, listingId, buyerId, sellerId,
+                listingId, buyerId, sellerId,
                 "DELIVERED", createdAt, now.minusHours(2),
                 now.minusHours(1), now.minusHours(1), null,
                 "0912345678", "123 Lê Lợi, Tầng 2"
         );
-
-        // C04
-        PurchaseRequestResponse sellerC04 = purchaseRequestService.getDetail(sellerId, String.valueOf(requestId));
-        assertEquals("Buyer Test", sellerC04.deliveryContact().recipientName());
-        assertEquals("09******78", sellerC04.deliveryContact().recipientPhone());
-        assertNull(sellerC04.deliveryContact().deliveryAddressLine());
-        assertEquals("Thành phố Hồ Chí Minh", sellerC04.deliveryContact().deliveryProvince());
-        assertEquals("Phường Bình Thạnh", sellerC04.deliveryContact().deliveryWard());
-
-        PurchaseRequestResponse buyerC04 = purchaseRequestService.getDetail(buyerId, String.valueOf(requestId));
-        assertEquals("0912345678", buyerC04.deliveryContact().recipientPhone());
-        assertEquals("123 Lê Lợi, Tầng 2", buyerC04.deliveryContact().deliveryAddressLine());
 
         // C09
         OrderDetailResponse sellerC09 = orderService.getOrderDetail(sellerId, String.valueOf(orderId));
@@ -376,44 +355,18 @@ class Wave1DeliveredAndReturnIntegrationTest {
         return kh.getKey().longValue();
     }
 
-    private Long insertPurchaseRequest(
-            Long listingId,
-            Long buyerId,
-            String phone,
-            String addressLine,
-            LocalDateTime createdAt
-    ) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Buyer Test', ?, ?, 'Thành phố Hồ Chí Minh', 'Phường Bình Thạnh', 'ACCEPTED', ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setString(3, phone);
-            ps.setString(4, addressLine);
-            ps.setTimestamp(5, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(6, Timestamp.valueOf(createdAt.plusHours(48)));
-            return ps;
-        }, kh);
-        return kh.getKey().longValue();
-    }
-
     private Long insertInTransitCodOrder(
-            Long requestId,
             Long listingId,
             Long buyerId,
             Long sellerId,
+            Long shipperId,
             LocalDateTime createdAt,
             LocalDateTime pickedUpAt
     ) {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, shipper_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, shipping_history, " +
                             "created_at, updated_at, payment_method) " +
@@ -421,10 +374,10 @@ class Wave1DeliveredAndReturnIntegrationTest {
                             "'123 Lê Lợi', '0912345678', 'IN_TRANSIT', 'NOT_COLLECTED', 1025000, ?, JSON_ARRAY(), ?, ?, 'COD')",
                     Statement.RETURN_GENERATED_KEYS
             );
-            ps.setLong(1, requestId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setLong(4, shipperId);
             ps.setTimestamp(5, Timestamp.valueOf(pickedUpAt));
             ps.setTimestamp(6, Timestamp.valueOf(createdAt));
             ps.setTimestamp(7, Timestamp.valueOf(createdAt));
@@ -434,7 +387,6 @@ class Wave1DeliveredAndReturnIntegrationTest {
     }
 
     private Long insertDeliveredOrder(
-            Long requestId,
             Long listingId,
             Long buyerId,
             Long sellerId,
@@ -450,32 +402,31 @@ class Wave1DeliveredAndReturnIntegrationTest {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, " +
                             "delivered_recorded_at, completed_at, cod_collected_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
                             "?, ?, ?, 'HELD', 1025000, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')",
                     Statement.RETURN_GENERATED_KEYS
             );
-            ps.setLong(1, requestId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setString(5, addressLine);
-            ps.setString(6, phone);
-            ps.setString(7, status);
-            ps.setTimestamp(8, Timestamp.valueOf(pickedUpAt));
-            ps.setTimestamp(9, Timestamp.valueOf(deliveredAt));
-            ps.setTimestamp(10, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setString(4, addressLine);
+            ps.setString(5, phone);
+            ps.setString(6, status);
+            ps.setTimestamp(7, Timestamp.valueOf(pickedUpAt));
+            ps.setTimestamp(8, Timestamp.valueOf(deliveredAt));
+            ps.setTimestamp(9, Timestamp.valueOf(deliveredRecordedAt));
             if (completedAt != null) {
-                ps.setTimestamp(11, Timestamp.valueOf(completedAt));
+                ps.setTimestamp(10, Timestamp.valueOf(completedAt));
             } else {
-                ps.setNull(11, java.sql.Types.TIMESTAMP);
+                ps.setNull(10, java.sql.Types.TIMESTAMP);
             }
-            ps.setTimestamp(12, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setTimestamp(11, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setTimestamp(12, Timestamp.valueOf(createdAt));
             ps.setTimestamp(13, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(14, Timestamp.valueOf(createdAt));
             return ps;
         }, kh);
         return kh.getKey().longValue();

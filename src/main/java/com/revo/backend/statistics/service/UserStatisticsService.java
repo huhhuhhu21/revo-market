@@ -59,7 +59,6 @@ public class UserStatisticsService {
         };
 
         var listings = statisticsRepository.fetchUserListingCounts(userId);
-        var pending = statisticsRepository.fetchPendingRequestCounts(userId, now);
         var orders = statisticsRepository.fetchUserOrderAndFinanceCounts(userId, fromAt);
 
         long totalListings = listings.available()
@@ -89,7 +88,6 @@ public class UserStatisticsService {
                                 listings.hidden(),
                                 listings.sold()
                         ),
-                        pending.pendingReceivedRequests(),
                         new UserStatisticsResponse.OrderGroupStats(
                                 sellingTotalOrders,
                                 orders.sellingProcessing(),
@@ -105,7 +103,6 @@ public class UserStatisticsService {
                         )
                 ),
                 new UserStatisticsResponse.BuyingStats(
-                        pending.pendingSentRequests(),
                         new UserStatisticsResponse.OrderGroupStats(
                                 buyingTotalOrders,
                                 orders.buyingProcessing(),

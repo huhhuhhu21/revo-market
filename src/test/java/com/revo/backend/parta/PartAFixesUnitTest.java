@@ -21,6 +21,7 @@ import com.revo.backend.listing.repository.ListingImageRepository;
 import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.listing.service.ListingService;
 import com.revo.backend.location.service.LocationService;
+import com.revo.backend.location.service.ShippingFeeService;
 import com.revo.backend.media.service.MediaService;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.CodStatus;
@@ -29,9 +30,9 @@ import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.service.OrderService;
+import com.revo.backend.order.service.PlatformFeeService;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.payment.service.OrderPaymentEmailService;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import com.revo.backend.report.dto.CreateReportRequest;
 import com.revo.backend.report.repository.ReportRepository;
 import com.revo.backend.report.service.ReportService;
@@ -69,11 +70,13 @@ class PartAFixesUnitTest {
         PaymentTransactionRepository txRepository = mock(PaymentTransactionRepository.class);
         UserRepository userRepository = mock(UserRepository.class);
         OrderPaymentEmailService emailService = mock(OrderPaymentEmailService.class);
-        OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L);
+        OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L, 15L);
 
         OrderService orderService = new OrderService(
                 orderRepository, listingRepository, notificationRepository,
-                timeoutConfig, txRepository, userRepository, emailService
+                timeoutConfig, txRepository, userRepository, emailService,
+                mock(LocationService.class), mock(ShippingFeeService.class),
+                mock(PlatformFeeService.class), new ContactLeakFilter()
         );
 
         User buyer = makeUser(10L, User.Role.USER, User.Status.ACTIVE, true, true);
@@ -196,8 +199,6 @@ class PartAFixesUnitTest {
                 mock(CategoryRepository.class),
                 mock(MediaService.class),
                 mock(EntityManager.class),
-                mock(PurchaseRequestRepository.class),
-                mock(NotificationRepository.class),
                 mock(LocationService.class),
                 new ContactLeakFilter(),
                 mock(OrderRepository.class)

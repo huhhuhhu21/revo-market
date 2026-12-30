@@ -23,7 +23,15 @@ import java.util.List;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
-    Optional<Order> findByPurchaseRequest_Id(Long requestId);
+    @Query(value = """
+        SELECT COUNT(*)
+        FROM users
+        WHERE id = :buyerId
+          AND address_line IS NOT NULL AND TRIM(address_line) <> ''
+          AND province IS NOT NULL AND TRIM(province) <> ''
+          AND ward IS NOT NULL AND TRIM(ward) <> ''
+        """, nativeQuery = true)
+    long countBuyerWithSavedAddress(@Param("buyerId") Long buyerId);
 
     @EntityGraph(attributePaths = {"listing", "buyer", "seller"})
     @Query("""
@@ -116,10 +124,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("""
         SELECT o
         FROM Order o
-        JOIN FETCH o.purchaseRequest
         JOIN FETCH o.listing
         JOIN FETCH o.buyer b
         JOIN FETCH o.seller s
+        LEFT JOIN FETCH o.shipper
         LEFT JOIN FETCH o.canceledBy
         WHERE o.id = :orderId
         """)
@@ -130,10 +138,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("""
         SELECT o
         FROM Order o
-        JOIN FETCH o.purchaseRequest
         JOIN FETCH o.listing
         JOIN FETCH o.buyer b
         JOIN FETCH o.seller s
+        LEFT JOIN FETCH o.shipper
         LEFT JOIN FETCH o.canceledBy
         WHERE o.id = :orderId
           AND (
@@ -182,6 +190,20 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
         """, nativeQuery = true)
     Optional<Long> findReturnRequestId(
             @Param("orderId") Long orderId
+    );
+
+    @Query(value = """
+        SELECT COUNT(*)
+        FROM return_requests r
+        WHERE r.order_id = :orderId
+          AND (
+              (r.status = 'AWAITING_HANDOVER' AND r.return_shipper_id IS NULL)
+              OR r.return_shipper_id = :shipperId
+          )
+        """, nativeQuery = true)
+    long countShipperVisibleReturnForOrder(
+            @Param("orderId") Long orderId,
+            @Param("shipperId") Long shipperId
     );
 
 
@@ -286,12 +308,100 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     );
 
 
+    boolean existsByShipper_IdAndStatus(Long shipperId, OrderStatus status);
+
+    @Query(
+            value = """
+        SELECT o
+        FROM Order o
+        JOIN FETCH o.listing
+        JOIN FETCH o.buyer
+        JOIN FETCH o.seller
+        WHERE o.status = com.revo.backend.order.entity.OrderStatus.PENDING_PICKUP
+          AND o.shipper IS NULL
+          AND (:orderId IS NULL OR o.id = :orderId)
+        ORDER BY o.createdAt ASC, o.id ASC
+        """,
+            countQuery = """
+        SELECT COUNT(o)
+        FROM Order o
+        WHERE o.status = com.revo.backend.order.entity.OrderStatus.PENDING_PICKUP
+          AND o.shipper IS NULL
+          AND (:orderId IS NULL OR o.id = :orderId)
+        """
+    )
+    Page<Order> findShipperAvailablePickupOrders(
+            @Param("orderId") Long orderId,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+        SELECT o
+        FROM Order o
+        JOIN FETCH o.listing
+        JOIN FETCH o.buyer
+        JOIN FETCH o.seller
+        JOIN FETCH o.shipper
+        WHERE o.shipper.id = :shipperId
+          AND (:orderId IS NULL OR o.id = :orderId)
+          AND (:status IS NULL OR o.status = :status)
+        ORDER BY o.updatedAt DESC, o.id DESC
+        """,
+            countQuery = """
+        SELECT COUNT(o)
+        FROM Order o
+        WHERE o.shipper.id = :shipperId
+          AND (:orderId IS NULL OR o.id = :orderId)
+          AND (:status IS NULL OR o.status = :status)
+        """
+    )
+    Page<Order> findShipperAssignedOrders(
+            @Param("shipperId") Long shipperId,
+            @Param("orderId") Long orderId,
+            @Param("status") OrderStatus status,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+        SELECT o.*
+        FROM orders o
+        WHERE o.shipper_id = :shipperId
+          AND (:orderId IS NULL OR o.id = :orderId)
+          AND o.status = 'IN_TRANSIT'
+          AND JSON_CONTAINS(
+              o.shipping_history,
+              JSON_OBJECT('event_type', 'CANCEL_REQUESTED')
+          )
+        ORDER BY o.updated_at DESC, o.id DESC
+        """,
+            countQuery = """
+        SELECT COUNT(*)
+        FROM orders o
+        WHERE o.shipper_id = :shipperId
+          AND (:orderId IS NULL OR o.id = :orderId)
+          AND o.status = 'IN_TRANSIT'
+          AND JSON_CONTAINS(
+              o.shipping_history,
+              JSON_OBJECT('event_type', 'CANCEL_REQUESTED')
+          )
+        """,
+            nativeQuery = true
+    )
+    Page<Order> findShipperCancelPendingOrders(
+            @Param("shipperId") Long shipperId,
+            @Param("orderId") Long orderId,
+            Pageable pageable
+    );
+
     @Query(
             value = """
         SELECT o
         FROM Order o
         JOIN FETCH o.buyer
         JOIN FETCH o.seller
+        LEFT JOIN FETCH o.shipper
         WHERE (:orderId IS NULL OR o.id = :orderId)
           AND (:status IS NULL OR o.status = :status)
           AND (:codStatus IS NULL OR o.codStatus = :codStatus)
@@ -353,9 +463,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'PICKED_UP',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'reason', NULL,
             'note', :note
         )
@@ -363,11 +473,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     updated_at = :now
     WHERE id = :orderId
     """, nativeQuery = true)
-    int appendAdminPickupEvent(
+    int appendShipperPickupEvent(
             @Param("orderId") Long orderId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("note") String note,
             @Param("now") LocalDateTime now
     );
@@ -383,9 +493,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'DELIVERED',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'reason', NULL,
             'note', :note
         )
@@ -393,11 +503,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     updated_at = :now
     WHERE id = :orderId
     """, nativeQuery = true)
-    int appendAdminDeliveryEvent(
+    int appendShipperDeliveryEvent(
             @Param("orderId") Long orderId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("note") String note,
             @Param("now") LocalDateTime now
     );
@@ -556,9 +666,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'RETURN_HANDOVER',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'return_request_id', :returnId,
             'note', :note
         )
@@ -569,7 +679,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     int appendReturnHandoverEvent(
             @Param("orderId") Long orderId,
             @Param("returnId") Long returnId,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
             @Param("note") String note,
@@ -586,9 +696,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'RETURN_RECEIVED',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'return_request_id', :returnId,
             'note', :note
         ),
@@ -597,8 +707,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'COD_REFUNDED',
             'actual_at', :recordedAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
+            'actor_type', 'SYSTEM',
+            'admin_id', NULL,
             'actor_user_id', NULL,
             'return_request_id', :returnId,
             'amount', :codAmount
@@ -610,7 +720,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     int appendReturnReceiptEvents(
             @Param("orderId") Long orderId,
             @Param("returnId") Long returnId,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
             @Param("codAmount") Long codAmount,
@@ -735,9 +845,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'RETURN_SHIPPING_COMPLETED',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'reason', :cancelReason,
             'note', :note
         )
@@ -745,11 +855,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     updated_at = :now
     WHERE id = :orderId
     """, nativeQuery = true)
-    int appendReturnShippingCompletedEvent(
+    int appendShipperReturnShippingCompletedEvent(
             @Param("orderId") Long orderId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("cancelReason") String cancelReason,
             @Param("note") String note,
             @Param("now") LocalDateTime now
@@ -846,9 +956,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             'event_type', 'RETURN_HANDOVER_FAILED',
             'actual_at', :actualAt,
             'recorded_at', :recordedAt,
-            'actor_type', 'ADMIN',
-            'admin_id', :adminId,
-            'actor_user_id', NULL,
+            'actor_type', 'SHIPPER',
+            'admin_id', NULL,
+            'actor_user_id', :shipperId,
             'return_request_id', :returnId,
             'reason', :reason
         )
@@ -859,7 +969,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     int appendReturnHandoverFailedEvent(
             @Param("orderId") Long orderId,
             @Param("returnId") Long returnId,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
             @Param("reason") String reason,
@@ -1034,9 +1144,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       'event_type', 'PICKUP_FAILED',
       'actual_at', :actualAt,
       'recorded_at', :recordedAt,
-      'actor_type', 'ADMIN',
-      'admin_id', :adminId,
-      'actor_user_id', NULL,
+      'actor_type', 'SHIPPER',
+      'admin_id', NULL,
+      'actor_user_id', :shipperId,
       'reason', :reason
      ),
      '$',
@@ -1044,9 +1154,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       'event_type', 'ORDER_CANCELED',
       'actual_at', :actualAt,
       'recorded_at', :recordedAt,
-      'actor_type', 'ADMIN',
-      'admin_id', :adminId,
-      'actor_user_id', NULL,
+      'actor_type', 'SHIPPER',
+      'admin_id', NULL,
+      'actor_user_id', :shipperId,
       'cancel_code', 'PICKUP_FAILED',
       'reason', :reason
      )
@@ -1054,11 +1164,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     updated_at = :now
     WHERE id = :orderId
     """, nativeQuery = true)
-    int appendAdminPickupFailedEvents(
+    int appendShipperPickupFailedEvents(
             @Param("orderId") Long orderId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("reason") String reason,
             @Param("now") LocalDateTime now
     );
@@ -1073,9 +1183,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       'event_type', 'DELIVERY_FAILED',
       'actual_at', :actualAt,
       'recorded_at', :recordedAt,
-      'actor_type', 'ADMIN',
-      'admin_id', :adminId,
-      'actor_user_id', NULL,
+      'actor_type', 'SHIPPER',
+      'admin_id', NULL,
+      'actor_user_id', :shipperId,
       'reason', :reason
      ),
      '$',
@@ -1083,9 +1193,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
       'event_type', 'CANCEL_REQUESTED',
       'actual_at', :actualAt,
       'recorded_at', :recordedAt,
-      'actor_type', 'ADMIN',
-      'admin_id', :adminId,
-      'actor_user_id', NULL,
+      'actor_type', 'SHIPPER',
+      'admin_id', NULL,
+      'actor_user_id', :shipperId,
       'cancel_code', 'DELIVERY_FAILED',
       'reason', :reason
      )
@@ -1093,11 +1203,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     updated_at = :now
     WHERE id = :orderId
     """, nativeQuery = true)
-    int appendAdminDeliveryFailedEvents(
+    int appendShipperDeliveryFailedEvents(
             @Param("orderId") Long orderId,
             @Param("actualAt") String actualAt,
             @Param("recordedAt") String recordedAt,
-            @Param("adminId") Long adminId,
+            @Param("shipperId") Long shipperId,
             @Param("reason") String reason,
             @Param("now") LocalDateTime now
     );

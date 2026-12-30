@@ -5,7 +5,6 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.config.OrderTimeoutConfig;
-import com.revo.backend.listing.repository.ListingRepository;
 import com.revo.backend.notification.entity.Notification;
 import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.entity.Order;
@@ -15,8 +14,6 @@ import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.dto.CreatePaymentResponse;
 import com.revo.backend.payment.entity.PaymentTransaction;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -63,8 +60,6 @@ public class VnpayService {
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final OrderTimeoutConfig timeoutConfig;
-    private final ListingRepository listingRepository;
-    private final PurchaseRequestRepository purchaseRequestRepository;
     private final OrderPaymentEmailService orderPaymentEmailService;
     private final String tmnCode;
     private final String hashSecret;
@@ -77,8 +72,6 @@ public class VnpayService {
             NotificationRepository notificationRepository,
             UserRepository userRepository,
             OrderTimeoutConfig timeoutConfig,
-            ListingRepository listingRepository,
-            PurchaseRequestRepository purchaseRequestRepository,
             OrderPaymentEmailService orderPaymentEmailService,
             @Value("${app.vnpay.tmn-code}") String tmnCode,
             @Value("${app.vnpay.hash-secret}") String hashSecret,
@@ -102,8 +95,6 @@ public class VnpayService {
         this.notificationRepository = notificationRepository;
         this.userRepository = userRepository;
         this.timeoutConfig = timeoutConfig;
-        this.listingRepository = listingRepository;
-        this.purchaseRequestRepository = purchaseRequestRepository;
         this.orderPaymentEmailService = orderPaymentEmailService;
         this.tmnCode = tmnCode;
         this.hashSecret = hashSecret;
@@ -397,35 +388,9 @@ public class VnpayService {
                 now
         );
 
-        // Khóa ProductListing sau Order (thứ tự Order -> Listing chống deadlock) để từ chối
-        // các yêu cầu PENDING còn lại (hoãn từ luồng mua ngay C01 ONLINE).
-        Long listingId = order.getListing().getId();
-        listingRepository.findByIdForUpdate(listingId);
-        purchaseRequestRepository.expirePendingForListing(listingId, now);
-        Long acceptedRequestId = order.getPurchaseRequest().getId();
-        List<Object[]> otherRecipients = purchaseRequestRepository.findOtherPendingRecipients(
-                listingId,
-                acceptedRequestId,
-                PurchaseRequestStatus.PENDING
-        );
-
         List<Notification> notifications = new ArrayList<>();
         notifications.add(Notification.paymentSucceeded(order.getBuyer(), order.getId(), true));
         notifications.add(Notification.paymentSucceeded(order.getSeller(), order.getId(), false));
-
-        if (!otherRecipients.isEmpty()) {
-            purchaseRequestRepository.rejectOtherPending(listingId, acceptedRequestId);
-            for (Object[] row : otherRecipients) {
-                Long otherRequestId = ((Number) row[0]).longValue();
-                Long otherBuyerId = ((Number) row[1]).longValue();
-                User otherBuyer = userRepository.getReferenceById(otherBuyerId);
-                notifications.add(Notification.purchaseRequestUpdated(
-                        otherBuyer,
-                        otherRequestId,
-                        "Yêu cầu mua của bạn đã bị từ chối vì sản phẩm đã được thanh toán."
-                ));
-            }
-        }
         notificationRepository.saveAll(notifications);
 
         orderPaymentEmailService.schedulePaymentSucceededEmails(order, txnRef);

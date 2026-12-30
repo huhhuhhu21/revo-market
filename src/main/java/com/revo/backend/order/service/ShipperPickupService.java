@@ -1,4 +1,3 @@
-
 package com.revo.backend.order.service;
 
 import com.revo.backend.auth.entity.User;
@@ -38,7 +37,7 @@ import java.util.List;
 import java.util.Objects;
 
 @Service
-public class AdminPickupService {
+public class ShipperPickupService {
 
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
@@ -50,7 +49,7 @@ public class AdminPickupService {
     @PersistenceContext
     private EntityManager entityManager;
 
-    public AdminPickupService(
+    public ShipperPickupService(
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
@@ -68,39 +67,21 @@ public class AdminPickupService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPickupResponse pickupOrder(
-            Long adminId,
+            Long shipperId,
             String rawOrderId,
             AdminPickupRequest request
     ) {
-        // 1. Kiểm tra dữ liệu đầu vào.
         Long orderId = parseOrderId(rawOrderId);
 
         if (request == null || request.actualAt() == null) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR
-            );
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        // 2. Kiểm tra ADMIN theo trạng thái hiện tại.
-        User admin = userRepository.findById(adminId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.FORBIDDEN
-                ));
+        User shipper = requireActiveShipper(shipperId);
 
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
-            throw new BusinessException(
-                    ErrorCode.FORBIDDEN
-            );
-        }
-
-        // 3. Khóa đơn để tránh tiếp nhận hoặc hủy đồng thời.
         Order order = orderRepository.findByIdForUpdate(orderId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
-        // 4. Chuẩn hóa hai thời điểm về UTC, chính xác ms.
         LocalDateTime recordedAt =
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
@@ -112,27 +93,21 @@ public class AdminPickupService {
                         .truncatedTo(ChronoUnit.MILLIS);
 
         if (actualAt.isAfter(recordedAt)) {
-            throw new BusinessException(
-                    ErrorCode.PICKUP_TIME_INVALID
-            );
+            throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
         }
 
-        // 5. Idempotency: tiếp nhận trước đó.
+        // Chống tranh chấp & Idempotency nếu đơn đã được lấy hàng trước đó.
         if (order.getPickedUpAt() != null) {
-
-            if (Objects.equals(
-                    order.getPickedUpAt(),
-                    actualAt
-            )) {
+            if (order.getShipper() != null
+                    && !Objects.equals(order.getShipper().getId(), shipperId)) {
+                throw new BusinessException(ErrorCode.ORDER_ASSIGNED_TO_OTHER_SHIPPER);
+            }
+            if (Objects.equals(order.getPickedUpAt(), actualAt)) {
                 return buildResponse(order);
             }
-
-            throw new BusinessException(
-                    ErrorCode.PICKUP_ALREADY_RECORDED
-            );
+            throw new BusinessException(ErrorCode.PICKUP_ALREADY_RECORDED);
         }
 
-        // 6. Kiểm tra trạng thái đơn và COD.
         if (order.getStatus() != OrderStatus.PENDING_PICKUP
                 || !order.isValidPreDeliveryPaymentState()
                 || order.getCanceledAt() != null) {
@@ -147,24 +122,16 @@ public class AdminPickupService {
             throw new BusinessException(ErrorCode.PICKUP_DEADLINE_EXPIRED);
         }
 
-        // 7. Không tiếp nhận khi bài đăng đã bị ADMIN ẩn hoặc người tham gia bị hạn chế.
         if (order.getListing().isAdminHidden()) {
-            throw new BusinessException(
-                    ErrorCode.LISTING_ADMIN_HIDDEN
-            );
+            throw new BusinessException(ErrorCode.LISTING_ADMIN_HIDDEN);
         }
 
         if (order.getBuyer().getStatus() != User.Status.ACTIVE
                 || order.getSeller().getStatus() != User.Status.ACTIVE) {
-
-            throw new BusinessException(
-                    ErrorCode.PARTICIPANT_NOT_ELIGIBLE
-            );
+            throw new BusinessException(ErrorCode.PARTICIPANT_NOT_ELIGIBLE);
         }
 
-        // 9. Chuẩn hóa ghi chú.
         String note = request.note();
-
         if (note != null) {
             note = note.trim();
             if (note.isEmpty()) {
@@ -172,22 +139,17 @@ public class AdminPickupService {
             }
         }
 
-        // 10. Ghi nhận tiếp nhận và chuyển sang IN_TRANSIT.
-        order.recordPickedUp(actualAt, recordedAt);
+        order.recordPickedUp(shipper, actualAt, recordedAt);
         orderRepository.saveAndFlush(order);
 
-        // 11. Ghi sự kiện trong cùng transaction.
-        String actualIso =
-                actualAt.atOffset(ZoneOffset.UTC).toString();
+        String actualIso = actualAt.atOffset(ZoneOffset.UTC).toString();
+        String recordedIso = recordedAt.atOffset(ZoneOffset.UTC).toString();
 
-        String recordedIso =
-                recordedAt.atOffset(ZoneOffset.UTC).toString();
-
-        int updated = orderRepository.appendAdminPickupEvent(
+        int updated = orderRepository.appendShipperPickupEvent(
                 orderId,
                 actualIso,
                 recordedIso,
-                adminId,
+                shipperId,
                 note,
                 recordedAt
         );
@@ -198,7 +160,6 @@ public class AdminPickupService {
             );
         }
 
-        // Đồng bộ entity sau khi dùng native UPDATE.
         if (entityManager != null) {
             entityManager.refresh(order);
         }
@@ -208,11 +169,10 @@ public class AdminPickupService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdminPickupResponse markPickupFailed(
-            Long adminId,
+            Long shipperId,
             String rawOrderId,
             AdminPickupFailedRequest request
     ) {
-        // 1. Kiểm tra dữ liệu đầu vào.
         Long orderId = parseOrderId(rawOrderId);
 
         if (request == null || request.actualAt() == null || request.reason() == null) {
@@ -224,20 +184,11 @@ public class AdminPickupService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        // 2. Kiểm tra ADMIN theo trạng thái hiện tại.
-        User admin = userRepository.findById(adminId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+        User shipper = requireActiveShipper(shipperId);
 
-        if (admin.getRole() != User.Role.ADMIN
-                || admin.getStatus() != User.Status.ACTIVE) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
-
-        // 3. Khóa đơn trước khi kiểm tra trạng thái.
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
 
-        // 4. Chuẩn hóa hai thời điểm về UTC, chính xác ms.
         LocalDateTime recordedAt =
                 LocalDateTime.now(ZoneOffset.UTC)
                         .truncatedTo(ChronoUnit.MILLIS);
@@ -252,11 +203,10 @@ public class AdminPickupService {
             throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
         }
 
-        // 5. Idempotency: cùng ADMIN đã ghi nhận lấy hàng thất bại với cùng lý do.
         if (order.getStatus() == OrderStatus.CANCELED
                 && order.getCancelCode() == OrderCancelCode.PICKUP_FAILED) {
             if (order.getCanceledBy() != null
-                    && Objects.equals(order.getCanceledBy().getId(), adminId)
+                    && Objects.equals(order.getCanceledBy().getId(), shipperId)
                     && Objects.equals(order.getCancelReason(), reason)) {
                 return buildResponse(order);
             }
@@ -264,10 +214,13 @@ public class AdminPickupService {
         }
 
         if (order.getPickedUpAt() != null) {
+            if (order.getShipper() != null
+                    && !Objects.equals(order.getShipper().getId(), shipperId)) {
+                throw new BusinessException(ErrorCode.ORDER_ASSIGNED_TO_OTHER_SHIPPER);
+            }
             throw new BusinessException(ErrorCode.PICKUP_ALREADY_RECORDED);
         }
 
-        // 6. Chỉ chấp nhận đơn đang chờ lấy hàng hợp lệ.
         if (order.getStatus() != OrderStatus.PENDING_PICKUP
                 || !order.isValidPreDeliveryPaymentState()
                 || order.getCanceledAt() != null) {
@@ -279,7 +232,6 @@ public class AdminPickupService {
             throw new BusinessException(ErrorCode.PICKUP_TIME_INVALID);
         }
 
-        // 7. Khóa bài đăng theo thứ tự Order -> Listing để giải phóng giao dịch.
         ProductListing listing = listingRepository.findByIdForUpdate(order.getListing().getId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Listing not found for order: " + orderId
@@ -291,10 +243,9 @@ public class AdminPickupService {
             );
         }
 
-        // 8. Hủy đơn (tự hoàn tiền nếu đơn ONLINE đang HELD) và mở bán lại bài đăng.
         boolean refundedOnline = order.getCodStatus() == CodStatus.HELD;
         order.cancelBeforePickup(
-                admin,
+                shipper,
                 OrderCancelCode.PICKUP_FAILED,
                 reason,
                 recordedAt
@@ -304,15 +255,14 @@ public class AdminPickupService {
         orderRepository.saveAndFlush(order);
         listingRepository.saveAndFlush(listing);
 
-        // 9. Ghi lịch sử giao vận (PICKUP_FAILED + ORDER_CANCELED, kèm COD_REFUNDED nếu hoàn online).
         String actualIso = actualAt.atOffset(ZoneOffset.UTC).toString();
         String recordedIso = recordedAt.atOffset(ZoneOffset.UTC).toString();
 
-        int updated = orderRepository.appendAdminPickupFailedEvents(
+        int updated = orderRepository.appendShipperPickupFailedEvents(
                 orderId,
                 actualIso,
                 recordedIso,
-                adminId,
+                shipperId,
                 reason,
                 recordedAt
         );
@@ -354,15 +304,24 @@ public class AdminPickupService {
         return buildResponse(order);
     }
 
-    private AdminPickupResponse buildResponse(Order order) {
+    private User requireActiveShipper(Long shipperId) {
+        if (shipperId == null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        User shipper = userRepository.findById(shipperId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+        if (shipper.getRole() != User.Role.SHIPPER
+                || shipper.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return shipper;
+    }
 
+    private AdminPickupResponse buildResponse(Order order) {
         Long orderId = order.getId();
 
-        // Tái sử dụng truy vấn điều kiện UI của C08/D03.
         List<Object[]> conditions =
-                orderRepository.findOrderUiConditions(
-                        List.of(orderId)
-                );
+                orderRepository.findOrderUiConditions(List.of(orderId));
 
         if (conditions.size() != 1) {
             throw new IllegalStateException(
@@ -372,21 +331,14 @@ public class AdminPickupService {
 
         Object[] flags = conditions.get(0);
 
-        // Đọc lịch sử hiện tại của đơn.
-        List<OrderDetailResponse.ShippingEvent> timeline =
-                new ArrayList<>();
-
-        for (Object[] row :
-                orderRepository.findShippingTimeline(orderId)) {
-
+        List<OrderDetailResponse.ShippingEvent> timeline = new ArrayList<>();
+        for (Object[] row : orderRepository.findShippingTimeline(orderId)) {
             timeline.add(
                     new OrderDetailResponse.ShippingEvent(
-                            row[0] == null
-                                    ? null : row[0].toString(),
+                            row[0] == null ? null : row[0].toString(),
                             parseTime(row[1]),
                             parseTime(row[2]),
-                            row[3] == null
-                                    ? null : row[3].toString()
+                            row[3] == null ? null : row[3].toString()
                     )
             );
         }
@@ -395,6 +347,7 @@ public class AdminPickupService {
                 orderId,
                 order.getBuyer().getId(),
                 order.getSeller().getId(),
+                order.getShipper() == null ? null : order.getShipper().getId(),
                 order.getStatus(),
                 order.getCodStatus(),
                 order.getTransactionPrice(),
@@ -408,52 +361,38 @@ public class AdminPickupService {
     }
 
     private static Long parseOrderId(String raw) {
-
         if (raw == null || !raw.matches("[0-9]+")) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_ORDER_ID
-            );
+            throw new BusinessException(ErrorCode.INVALID_ORDER_ID);
         }
-
         try {
             long id = Long.parseLong(raw);
-
             if (id > 0) {
                 return id;
             }
-
         } catch (NumberFormatException ignored) {
             // Chuyển thành mã lỗi API chuẩn bên dưới.
         }
-
-        throw new BusinessException(
-                ErrorCode.INVALID_ORDER_ID
-        );
+        throw new BusinessException(ErrorCode.INVALID_ORDER_ID);
     }
 
     private static OffsetDateTime utc(LocalDateTime value) {
-        return value == null
-                ? null
-                : value.atOffset(ZoneOffset.UTC);
+        return value == null ? null : value.atOffset(ZoneOffset.UTC);
     }
 
     private static OffsetDateTime parseTime(Object value) {
         return value == null
                 ? null
-                : OffsetDateTime.parse(
-                value.toString()
-        ).withOffsetSameInstant(ZoneOffset.UTC);
+                : OffsetDateTime.parse(value.toString())
+                        .withOffsetSameInstant(ZoneOffset.UTC);
     }
 
     private static boolean sqlTrue(Object value) {
         if (value instanceof Boolean bool) {
             return bool;
         }
-
         if (value instanceof Number number) {
             return number.intValue() != 0;
         }
-
         return false;
     }
 }

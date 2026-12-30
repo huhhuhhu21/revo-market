@@ -13,7 +13,6 @@ public record AdminHideListingResponse(
         boolean isAdminHidden,
         boolean isDeleted,
         CurrentModeration currentModeration,
-        int endedPendingRequests,
         boolean canceledOrder,
         boolean returnShippingPending
 ) {

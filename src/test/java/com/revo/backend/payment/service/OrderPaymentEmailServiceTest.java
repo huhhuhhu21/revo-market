@@ -27,7 +27,7 @@ class OrderPaymentEmailServiceTest {
     void setUp() {
         mailSender = mock(JavaMailSender.class);
         OrderTimeoutConfig timeoutConfig = new OrderTimeoutConfig(
-                2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L
+                2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L, 15L
         );
         TaskExecutor syncExecutor = Runnable::run;
         emailService = new OrderPaymentEmailService(

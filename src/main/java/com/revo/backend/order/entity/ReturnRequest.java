@@ -25,6 +25,10 @@ public class ReturnRequest {
     @JoinColumn(name = "buyer_id", nullable = false)
     private User buyer;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "return_shipper_id")
+    private User returnShipper;
+
     @Column(name = "reason", nullable = false,
             columnDefinition = "TEXT")
     private String reason;
@@ -129,6 +133,10 @@ public class ReturnRequest {
 
     public User getBuyer() {
         return buyer;
+    }
+
+    public User getReturnShipper() {
+        return returnShipper;
     }
 
     public String getReason() {
@@ -292,7 +300,10 @@ public class ReturnRequest {
         this.adminReason = note;
     }
 
-    public void recordHandover(LocalDateTime actualAt) {
+    public void recordHandover(User shipper, LocalDateTime actualAt) {
+        if (shipper == null || shipper.getRole() != User.Role.SHIPPER) {
+            throw new IllegalStateException("Return handover actor must have SHIPPER role");
+        }
         if (status != ReturnStatus.AWAITING_HANDOVER
                 || getApprovalTime() == null
                 || returnDeadline == null
@@ -302,6 +313,7 @@ public class ReturnRequest {
             );
         }
 
+        this.returnShipper = shipper;
         this.handedOverAt = actualAt;
         this.status = ReturnStatus.RETURNING;
 
@@ -364,14 +376,17 @@ public class ReturnRequest {
     }
 
     /**
-     * D10b: ADMIN ghi nhận thủ công việc người mua không bàn giao hàng trả (bàn giao thất bại).
+     * D10b: SHIPPER ghi nhận thủ công việc người mua không bàn giao hàng trả (bàn giao thất bại).
      * Đóng yêu cầu về trạng thái kết thúc HANDOVER_EXPIRED để đơn hàng tiếp tục luồng hoàn thành/quyết toán.
      */
     public void failHandover(
-            User admin,
+            User shipper,
             String reason,
             LocalDateTime now
     ) {
+        if (shipper == null || shipper.getRole() != User.Role.SHIPPER) {
+            throw new IllegalStateException("Return handover failed actor must have SHIPPER role");
+        }
         LocalDateTime approvalTime = getApprovalTime();
         if (status != ReturnStatus.AWAITING_HANDOVER
                 || approvalTime == null
@@ -383,8 +398,7 @@ public class ReturnRequest {
             );
         }
         this.status = ReturnStatus.HANDOVER_EXPIRED;
-        this.processedBy = admin;
-        this.processedAt = now;
+        this.returnShipper = shipper;
         this.adminReason = reason;
     }
 

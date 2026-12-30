@@ -11,6 +11,7 @@ public record AdminPickupResponse(
         Long id,
         Long buyerId,
         Long sellerId,
+        Long shipperId,
         OrderStatus status,
         CodStatus codStatus,
         Long transactionPrice,

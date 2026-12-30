@@ -85,8 +85,6 @@ class UserStatisticsServiceTest {
     private void stubZeroStats(Long userId) {
         when(statisticsRepository.fetchUserListingCounts(userId))
                 .thenReturn(new UserStatisticsRepository.UserListingCounts(0, 0, 0, 0));
-        when(statisticsRepository.fetchPendingRequestCounts(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(new UserStatisticsRepository.PendingRequestCounts(0, 0));
         when(statisticsRepository.fetchUserOrderAndFinanceCounts(eq(userId), any()))
                 .thenReturn(new UserStatisticsRepository.UserOrderAndFinanceCounts(
                         0, 0, 0, 0, 0, 0, 0, 0,

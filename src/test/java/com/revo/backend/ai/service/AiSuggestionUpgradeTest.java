@@ -98,12 +98,12 @@ class AiSuggestionUpgradeTest {
         List<String> expectedFields = List.of(
                 "title", "categoryId", "listedPrice", "itemCondition",
                 "conditionGrade", "brand", "warrantyType", "warrantyUntil",
-                "includedAccessories", "hasDefects", "knownDefects", "allowNegotiation"
+                "includedAccessories", "hasDefects", "knownDefects"
         );
         JsonNode properties = schema.get("properties");
         JsonNode required = schema.get("required");
-        assertEquals(12, properties.size());
-        assertEquals(12, required.size());
+        assertEquals(11, properties.size());
+        assertEquals(11, required.size());
         for (String field : expectedFields) {
             assertTrue(properties.has(field), "Missing property in schema: " + field);
         }
@@ -124,8 +124,7 @@ class AiSuggestionUpgradeTest {
                   "warrantyUntil": "%s",
                   "includedAccessories": "Hộp đựng và cáp sạc",
                   "hasDefects": true,
-                  "knownDefects": "Xước nhẹ ở phần chụp tai trái",
-                  "allowNegotiation": true
+                  "knownDefects": "Xước nhẹ ở phần chụp tai trái"
                 }
                 """, futureDate);
 
@@ -149,7 +148,6 @@ class AiSuggestionUpgradeTest {
         assertEquals("Hộp đựng và cáp sạc", res.includedAccessories());
         assertEquals(Boolean.TRUE, res.hasDefects());
         assertEquals("Xước nhẹ ở phần chụp tai trái", res.knownDefects());
-        assertEquals(Boolean.TRUE, res.allowNegotiation());
         assertTrue(res.warnings().isEmpty());
 
         // Đảm bảo tương thích JSON 100% cho Flutter client
@@ -159,7 +157,6 @@ class AiSuggestionUpgradeTest {
         assertEquals("MANUFACTURER", json.get("warrantyType").stringValue());
         assertEquals(futureDate.toString(), json.get("warrantyUntil").stringValue());
         assertTrue(json.get("hasDefects").booleanValue());
-        assertTrue(json.get("allowNegotiation").booleanValue());
     }
 
     @Test
@@ -177,8 +174,7 @@ class AiSuggestionUpgradeTest {
                   "warrantyUntil": "%s",
                   "includedAccessories": "Sạc cáp, xem hàng ở số nhà 45 Lê Lợi",
                   "hasDefects": true,
-                  "knownDefects": "   ",
-                  "allowNegotiation": false
+                  "knownDefects": "   "
                 }
                 """, yesterday);
 
@@ -202,7 +198,6 @@ class AiSuggestionUpgradeTest {
         assertNull(res.includedAccessories()); // Dính ContactLeakFilter (địa chỉ chi tiết)
         assertNull(res.hasDefects()); // hasDefects=true nhưng knownDefects rỗng -> hạ null
         assertNull(res.knownDefects());
-        assertEquals(Boolean.FALSE, res.allowNegotiation());
         assertTrue(res.warnings().size() >= 6, "Expected warnings for all degraded fields, got: " + res.warnings());
     }
 
@@ -223,8 +218,7 @@ class AiSuggestionUpgradeTest {
                   "warrantyUntil": "%s",
                   "includedAccessories": "Cáp sạc",
                   "hasDefects": false,
-                  "knownDefects": "Không lỗi nhưng model vẫn ghi text",
-                  "allowNegotiation": null
+                  "knownDefects": "Không lỗi nhưng model vẫn ghi text"
                 }
                 """, futureDate);
 
@@ -242,7 +236,6 @@ class AiSuggestionUpgradeTest {
         assertNull(res1.warrantyUntil());
         assertEquals(Boolean.FALSE, res1.hasDefects());
         assertNull(res1.knownDefects());
-        assertNull(res1.allowNegotiation());
         assertEquals(2, res1.warnings().size());
 
         // 2. Các trường sai kiểu JSON (số/chuỗi lẫn lộn) vẫn hạ lỗi mềm, không ném 503
@@ -258,8 +251,7 @@ class AiSuggestionUpgradeTest {
                   "warrantyUntil": 20270101,
                   "includedAccessories": [],
                   "hasDefects": "yes",
-                  "knownDefects": {},
-                  "allowNegotiation": "no"
+                  "knownDefects": {}
                 }
                 """;
         when(mockedClient.suggest(anyString(), any(), anyString()))
@@ -281,7 +273,6 @@ class AiSuggestionUpgradeTest {
         assertNull(res2.includedAccessories());
         assertNull(res2.hasDefects());
         assertNull(res2.knownDefects());
-        assertNull(res2.allowNegotiation());
         assertTrue(res2.warnings().size() >= 8);
     }
 

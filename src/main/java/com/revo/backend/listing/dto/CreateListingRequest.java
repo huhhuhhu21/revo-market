@@ -52,8 +52,6 @@ public record CreateListingRequest(
         @Size(max = 500)
         String knownDefects,
 
-        Boolean allowNegotiation,
-
         @NotBlank
         @Size(max = 100)
         String province,
@@ -87,7 +85,6 @@ public record CreateListingRequest(
             String includedAccessories,
             Boolean hasDefects,
             String knownDefects,
-            Boolean allowNegotiation,
             String province,
             String ward,
             List<ImageInput> images
@@ -105,7 +102,6 @@ public record CreateListingRequest(
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 province,
                 ward,
                 "100 Lê Lợi",
@@ -127,7 +123,6 @@ public record CreateListingRequest(
             String includedAccessories,
             Boolean hasDefects,
             String knownDefects,
-            Boolean allowNegotiation,
             String province,
             String ward,
             List<ImageInput> images,
@@ -146,7 +141,6 @@ public record CreateListingRequest(
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 province,
                 ward,
                 "100 Lê Lợi",

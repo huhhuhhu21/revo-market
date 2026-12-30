@@ -8,13 +8,12 @@ import com.revo.backend.listing.entity.ItemCondition;
 import com.revo.backend.listing.entity.WarrantyType;
 import com.revo.backend.media.dto.MediaUploadResponse;
 import com.revo.backend.media.service.MediaService;
+import com.revo.backend.order.dto.CreateOrderRequest;
+import com.revo.backend.order.dto.OrderDetailResponse;
+import com.revo.backend.order.entity.OrderStatus;
 import com.revo.backend.order.entity.PaymentMethod;
+import com.revo.backend.order.service.OrderService;
 import com.revo.backend.order.service.PlatformFeeService;
-import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.dto.ReceivedPurchaseRequestItem;
-import com.revo.backend.purchase.dto.ReceivedPurchaseRequestPage;
-import com.revo.backend.purchase.service.PurchaseRequestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,7 +64,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
     private AdminListingModerationService adminListingModerationService;
 
     @Autowired
-    private PurchaseRequestService purchaseRequestService;
+    private OrderService orderService;
 
     @Autowired
     private PlatformFeeService platformFeeService;
@@ -142,14 +141,13 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                         "  Cáp sạc và hộp sạc zin  ",
                         true,
                         "  Xước nhẹ nắp hộp  ",
-                        false,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploadToken, 1))
                 )
         );
 
-        // B03 trả đủ 8 trường mới và không còn hasOriginalBox / hasReceipt trong JSON
+        // B03 trả đủ 7 trường chi tiết và không còn allowNegotiation / hasOriginalBox / hasReceipt trong JSON
         assertEquals(ConditionGrade.LIKE_NEW, created.conditionGrade());
         assertEquals(uniqueBrand, created.brand());
         assertEquals(WarrantyType.MANUFACTURER, created.warrantyType());
@@ -157,8 +155,8 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         assertEquals("Cáp sạc và hộp sạc zin", created.includedAccessories());
         assertTrue(created.hasDefects());
         assertEquals("Xước nhẹ nắp hộp", created.knownDefects());
-        assertFalse(created.allowNegotiation());
         JsonNode createdJson = jsonMapper.readTree(jsonMapper.writeValueAsString(created));
+        assertFalse(createdJson.has("allowNegotiation"));
         assertFalse(createdJson.has("hasOriginalBox"));
         assertFalse(createdJson.has("hasReceipt"));
 
@@ -168,13 +166,13 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 sellerId,
                 buildCreateReq(
                         categoryId, uploadTokenNoAcc, ItemCondition.USED, ConditionGrade.GOOD,
-                        "Sony", WarrantyType.NONE, null, null, false, null, true
+                        "Sony", WarrantyType.NONE, null, null, false, null
                 )
         );
         assertNotNull(createdNoAcc.id());
         assertNull(createdNoAcc.includedAccessories());
 
-        // E10 (Admin chi tiết bài đăng) trả đủ 8 trường mới và không còn hasOriginalBox / hasReceipt trong JSON
+        // E10 (Admin chi tiết bài đăng) trả đủ 7 trường chi tiết và không còn allowNegotiation
         AdminListingDetailResponse adminDetail =
                 adminListingModerationService.getAdminListingDetail(adminId, String.valueOf(created.id()));
         assertEquals(ConditionGrade.LIKE_NEW, adminDetail.conditionGrade());
@@ -184,12 +182,12 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         assertEquals("Cáp sạc và hộp sạc zin", adminDetail.includedAccessories());
         assertTrue(adminDetail.hasDefects());
         assertEquals("Xước nhẹ nắp hộp", adminDetail.knownDefects());
-        assertFalse(adminDetail.allowNegotiation());
         JsonNode adminJson = jsonMapper.readTree(jsonMapper.writeValueAsString(adminDetail));
+        assertFalse(adminJson.has("allowNegotiation"));
         assertFalse(adminJson.has("hasOriginalBox"));
         assertFalse(adminJson.has("hasReceipt"));
 
-        // B04 (Quản lý bài đăng cá nhân) trả 3 trường gọn
+        // B04 (Quản lý bài đăng cá nhân)
         MyListingsResponse myListings = listingService.getMyListings(sellerId, "0", "10", "ALL");
         MyListingsResponse.OwnerListingCard ownerCard = myListings.items().stream()
                 .filter(c -> c.id().equals(created.id()))
@@ -197,7 +195,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 .orElseThrow();
         assertEquals(ConditionGrade.LIKE_NEW, ownerCard.conditionGrade());
         assertEquals(uniqueBrand, ownerCard.brand());
-        assertFalse(ownerCard.allowNegotiation());
 
         // B02 tìm thấy bài đăng theo q khớp brand (dù không nằm trong title/description)
         ListingSearchResponse searchResp = listingService.search(new ListingSearchRequest(
@@ -209,7 +206,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 .orElseThrow();
         assertEquals(ConditionGrade.LIKE_NEW, found.conditionGrade());
         assertEquals(uniqueBrand, found.brand());
-        assertFalse(found.allowNegotiation());
     }
 
     @Test
@@ -225,58 +221,58 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         // 1. NEW + LIKE_NEW -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.NEW, ConditionGrade.LIKE_NEW,
-                "Apple", WarrantyType.NONE, null, null, false, null, true
+                "Apple", WarrantyType.NONE, null, null, false, null
         )));
 
         // 2. USED + UNOPENED -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.UNOPENED,
-                "Apple", WarrantyType.NONE, null, null, false, null, true
+                "Apple", WarrantyType.NONE, null, null, false, null
         )));
 
         // 3. warrantyType = NONE kèm warrantyUntil != null -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.NONE, futureDate, null, false, null, true
+                "Apple", WarrantyType.NONE, futureDate, null, false, null
         )));
 
         // 4. warrantyUntil trong quá khứ -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.SHOP, yesterday, null, false, null, true
+                "Apple", WarrantyType.SHOP, yesterday, null, false, null
         )));
 
         // 5. hasDefects = true nhưng thiếu knownDefects -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.NONE, null, null, true, "   ", true
+                "Apple", WarrantyType.NONE, null, null, true, "   "
         )));
 
         // 6. hasDefects = false nhưng có knownDefects -> 400 VALIDATION_ERROR
         assertValidationError(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.NONE, null, null, false, "Xước viền nhẹ", true
+                "Apple", WarrantyType.NONE, null, null, false, "Xước viền nhẹ"
         )));
 
         // 7. ContactLeakFilter trên brand / includedAccessories / knownDefects -> 422 CONTACT_INFO_NOT_ALLOWED
         assertContactLeak(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple zalo 0912345678", WarrantyType.NONE, null, null, false, null, true
+                "Apple zalo 0912345678", WarrantyType.NONE, null, null, false, null
         )));
         assertContactLeak(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.NONE, null, "Sạc zin gọi 0912345678", false, null, true
+                "Apple", WarrantyType.NONE, null, "Sạc zin gọi 0912345678", false, null
         )));
         assertContactLeak(() -> listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Apple", WarrantyType.NONE, null, null, true, "Xem máy tại số nhà 45 Lê Lợi", true
+                "Apple", WarrantyType.NONE, null, null, true, "Xem máy tại số nhà 45 Lê Lợi"
         )));
         verify(s3Client, never()).copyObject(any(CopyObjectRequest.class));
 
         // Tạo bài hợp lệ để kiểm tra các nhánh B08
         ListingDetailResponse created = listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, ItemCondition.USED, ConditionGrade.GOOD,
-                "Sony", WarrantyType.MANUFACTURER, futureDate, "Dây sạc zin", true, "Xước nhẹ mặt lưng", true
+                "Sony", WarrantyType.MANUFACTURER, futureDate, "Dây sạc zin", true, "Xước nhẹ mặt lưng"
         ));
         String listingIdStr = String.valueOf(created.id());
 
@@ -294,7 +290,10 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 sellerId, listingIdStr, jsonMapper.readTree("{\"warrantyType\":\"NONE\",\"warrantyUntil\":\"" + futureDate + "\"}")
         ));
 
-        // B08 từ chối 2 trường đã gỡ bỏ hasOriginalBox / hasReceipt -> 400 VALIDATION_ERROR
+        // B08 từ chối các trường đã gỡ bỏ allowNegotiation / hasOriginalBox / hasReceipt -> 400 VALIDATION_ERROR
+        assertValidationError(() -> listingService.update(
+                sellerId, listingIdStr, jsonMapper.readTree("{\"allowNegotiation\":true}")
+        ));
         assertValidationError(() -> listingService.update(
                 sellerId, listingIdStr, jsonMapper.readTree("{\"hasOriginalBox\":true}")
         ));
@@ -357,61 +356,62 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
     }
 
     @Test
-    void allowNegotiationFalseRejectsDifferentOfferAndAllowsExactListedPriceInC01() {
+    void directOrderUsesExactListedPriceForBothCodAndOnlineAndPreventsDoublePurchase() {
         String tag = UUID.randomUUID().toString().substring(0, 8);
-        Long sellerId = insertUser("USER", "Seller " + tag, "neg_s_" + tag + "@test.local", uniquePhone("094"));
-        Long buyerId = insertUser("USER", "Buyer " + tag, "neg_b_" + tag + "@test.local", uniquePhone("095"));
+        Long sellerId = insertUser("USER", "Seller " + tag, "dir_s_" + tag + "@test.local", uniquePhone("094"));
+        Long buyer1Id = insertUser("USER", "Buyer1 " + tag, "dir_b1_" + tag + "@test.local", uniquePhone("095"));
+        Long buyer2Id = insertUser("USER", "Buyer2 " + tag, "dir_b2_" + tag + "@test.local", uniquePhone("096"));
         Long categoryId = insertCategory("Cat " + tag);
-        String uploadToken = uploadListingPng(sellerId);
 
-        ListingDetailResponse fixedPriceListing = listingService.create(sellerId, buildCreateReq(
-                categoryId, uploadToken, ItemCondition.USED, ConditionGrade.LIKE_NEW,
-                "Samsung", WarrantyType.NONE, null, null, false, null, false
+        ListingDetailResponse codListing = listingService.create(sellerId, buildCreateReq(
+                categoryId, uploadListingPng(sellerId), 1_000_000L, ItemCondition.USED, ConditionGrade.LIKE_NEW,
+                "Samsung", WarrantyType.NONE, null, null, false, null
         ));
 
-        // Trả giá thấp hơn giá niêm yết -> 422 NEGOTIATION_NOT_ALLOWED
-        BusinessException lowerEx = assertThrows(BusinessException.class, () -> purchaseRequestService.create(
-                buyerId,
-                new CreatePurchaseRequestRequest(
-                        fixedPriceListing.id(),
-                        900_000L,
+        // Đặt mua trực tiếp COD -> tạo thẳng đơn PENDING_PICKUP đúng giá niêm yết 1.000.000đ
+        OrderDetailResponse codOrder = orderService.createOrder(
+                buyer1Id,
+                new CreateOrderRequest(
+                        codListing.id(),
                         PaymentMethod.COD,
-                        null,
                         "Nguyễn Văn Mua",
                         "0912345678",
                         "123 Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
-                )
-        ));
-        assertEquals(ErrorCode.NEGOTIATION_NOT_ALLOWED, lowerEx.getErrorCode());
-        assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, lowerEx.getErrorCode().getHttpStatus());
-
-        // Mua đúng giá niêm yết 1.000.000 -> thành công
-        PurchaseRequestResponse accepted = purchaseRequestService.create(
-                buyerId,
-                new CreatePurchaseRequestRequest(
-                        fixedPriceListing.id(),
-                        1_000_000L,
-                        PaymentMethod.COD,
-                        null,
-                        "Nguyễn Văn Mua",
-                        "0912345678",
-                        "123 Lê Lợi",
-                        "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        "Giao giờ hành chính"
                 )
         );
-        assertNotNull(accepted.id());
-        assertEquals(1_000_000L, accepted.offeredPrice());
+        assertNotNull(codOrder.id());
+        assertEquals(OrderStatus.PENDING_PICKUP, codOrder.status());
+        assertEquals(1_000_000L, codOrder.transactionPrice());
+        assertEquals("Giao giờ hành chính", codOrder.note());
+        PlatformFeeService.PlatformFeeBreakdown fee = platformFeeService.calculate(1_000_000L);
+        assertEquals(fee.feeAmount(), codOrder.platformFeeAmount());
+        assertEquals(fee.sellerPayoutAmount(), codOrder.sellerPayoutAmount());
+
+        // Người mua thứ 2 bấm mua cùng bài đang IN_TRANSACTION -> 409 LISTING_NOT_AVAILABLE
+        BusinessException secondBuyerEx = assertThrows(BusinessException.class, () -> orderService.createOrder(
+                buyer2Id,
+                new CreateOrderRequest(
+                        codListing.id(),
+                        PaymentMethod.ONLINE,
+                        "Buyer 2",
+                        "0912345679",
+                        "20 Lê Lợi",
+                        "Thành phố Hồ Chí Minh",
+                        "Phường Bến Thành",
+                        null
+                )
+        ));
+        assertEquals(ErrorCode.LISTING_NOT_AVAILABLE, secondBuyerEx.getErrorCode());
     }
 
     @Test
-    void b03SellerReputationAndC03C04BuyerReputationAndFeeEstimatesMatchAndHidePhoneVerified() {
+    void b03SellerReputationMatchesSettledOrdersAndHidesPhoneVerifiedAndPickupAddress() throws Exception {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         Long sellerId = insertUser("USER", "Seller " + tag, "rep_s_" + tag + "@test.local", uniquePhone("096"));
         Long buyer1Id = insertUser("USER", "Buyer1 " + tag, "rep_b1_" + tag + "@test.local", uniquePhone("097"));
-        Long buyer2Id = insertUser("USER", "Buyer2 " + tag, "rep_b2_" + tag + "@test.local", uniquePhone("098"));
         Long otherUserId = insertUser("USER", "Other " + tag, "rep_o_" + tag + "@test.local", uniquePhone("099"));
         Long categoryId = insertCategory("Cat " + tag);
 
@@ -423,24 +423,14 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "RETURNED", "REFUNDED", null);
         insertHistoricalOrder(categoryId, sellerId, otherUserId, "CANCELED", "NO_COLLECTION", "SELLER_CANCEL_BEFORE_PICKUP");
 
-        // Tạo lịch sử đơn cho buyer1: 3 COMPLETED+SETTLED, 1 COMPLETED+HELD (chưa quyết toán - không cộng uy tín),
-        // 1 DELIVERY_FAILED -> 3/4 = 75.0%; buyer2 có 0 đơn
-        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
-        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
-        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "SETTLED", null);
-        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "COMPLETED", "HELD", null);
-        insertHistoricalOrder(categoryId, otherUserId, buyer1Id, "CANCELED", "NO_COLLECTION", "DELIVERY_FAILED");
-
-        // Tạo bài đăng mới cho seller (niêm yết 2.500.000 để cả đề xuất 1.000.000 COD và 2.000.000 ONLINE đều <= giá niêm yết và ở trạng thái PENDING)
         String uploadToken = uploadListingPng(sellerId);
         ListingDetailResponse listing = listingService.create(sellerId, buildCreateReq(
                 categoryId, uploadToken, 2_500_000L, ItemCondition.USED, ConditionGrade.GOOD,
-                "Dell", WarrantyType.NONE, null, null, false, null, true
+                "Dell", WarrantyType.NONE, null, null, false, null
         ));
 
         ListingDetailResponse publicDetail = listingService.getDetail(String.valueOf(listing.id()), buyer1Id);
         assertNull(publicDetail.pickupAddressLine());
-        assertNull(publicDetail.myPendingPurchaseRequestId());
         assertNotNull(listing.pickupAddressLine());
         assertNotNull(publicDetail.seller().joinedAt());
         assertNotNull(publicDetail.seller().reputation());
@@ -451,75 +441,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
 
         JsonNode b03Json = jsonMapper.readTree(jsonMapper.writeValueAsString(publicDetail));
         assertFalse(b03Json.get("seller").has("phoneVerified"));
-
-        // Tạo 2 yêu cầu mua (buyer1 trả 1.000.000, buyer2 trả 2.000.000)
-        PurchaseRequestResponse pr1Created = purchaseRequestService.create(
-                buyer1Id,
-                new CreatePurchaseRequestRequest(
-                        listing.id(), 1_000_000L, PaymentMethod.COD, null,
-                        "Buyer 1", "0912345678", "10 Lê Lợi", "Thành phố Hồ Chí Minh", "Phường Bến Thành"
-                )
-        );
-        // Sau khi buyer1 gửi yêu cầu mua, B03 trả về myPendingPurchaseRequestId đúng bằng pr1Created.id()
-        ListingDetailResponse detailAfterPr1 = listingService.getDetail(String.valueOf(listing.id()), buyer1Id);
-        assertEquals(pr1Created.id(), detailAfterPr1.myPendingPurchaseRequestId());
-        assertNull(detailAfterPr1.pickupAddressLine());
-        PurchaseRequestResponse pr2Created = purchaseRequestService.create(
-                buyer2Id,
-                new CreatePurchaseRequestRequest(
-                        listing.id(), 2_000_000L, PaymentMethod.ONLINE, null,
-                        "Buyer 2", "0912345679", "20 Lê Lợi", "Thành phố Hồ Chí Minh", "Phường Bến Thành"
-                )
-        );
-        assertNull(pr1Created.buyerReputation());
-        assertNull(pr1Created.estimatedPlatformFeeAmount());
-        assertNull(pr1Created.estimatedSellerPayoutAmount());
-
-        // C03: danh sách yêu cầu mua nhận được phía seller
-        ReceivedPurchaseRequestPage receivedPage = purchaseRequestService.getReceivedRequests(sellerId, "PENDING", 0, 10);
-        assertEquals(2, receivedPage.items().size());
-
-        ReceivedPurchaseRequestItem item1 = receivedPage.items().stream()
-                .filter(i -> i.id().equals(pr1Created.id())).findFirst().orElseThrow();
-        PlatformFeeService.PlatformFeeBreakdown fee1 = platformFeeService.calculate(1_000_000L);
-        assertEquals(3L, item1.buyerReputation().completedPurchasesCount());
-        assertEquals(1L, item1.buyerReputation().deliveryFailedCount());
-        assertEquals(1L, item1.buyerReputation().buyerFaultCanceledCount());
-        assertEquals(new BigDecimal("75.0"), item1.buyerReputation().receiveRate());
-        assertEquals(fee1.feeAmount(), item1.estimatedPlatformFeeAmount());
-        assertEquals(fee1.sellerPayoutAmount(), item1.estimatedSellerPayoutAmount());
-
-        ReceivedPurchaseRequestItem item2 = receivedPage.items().stream()
-                .filter(i -> i.id().equals(pr2Created.id())).findFirst().orElseThrow();
-        PlatformFeeService.PlatformFeeBreakdown fee2 = platformFeeService.calculate(2_000_000L);
-        assertEquals(0L, item2.buyerReputation().completedPurchasesCount());
-        assertNull(item2.buyerReputation().receiveRate());
-        assertEquals(fee2.feeAmount(), item2.estimatedPlatformFeeAmount());
-        assertEquals(fee2.sellerPayoutAmount(), item2.estimatedSellerPayoutAmount());
-
-        JsonNode c03Json = jsonMapper.readTree(jsonMapper.writeValueAsString(item1));
-        assertFalse(c03Json.has("phoneVerified"));
-        assertFalse(c03Json.get("buyer").has("phoneVerified"));
-
-        // C04: góc nhìn seller trả đủ uy tín & dự tính phí sàn
-        PurchaseRequestResponse sellerC04 = purchaseRequestService.getDetail(sellerId, String.valueOf(pr1Created.id()));
-        assertNotNull(sellerC04.buyerReputation());
-        assertEquals(3L, sellerC04.buyerReputation().completedPurchasesCount());
-        assertEquals(new BigDecimal("75.0"), sellerC04.buyerReputation().receiveRate());
-        assertEquals(fee1.feeAmount(), sellerC04.estimatedPlatformFeeAmount());
-        assertEquals(fee1.sellerPayoutAmount(), sellerC04.estimatedSellerPayoutAmount());
-
-        // C04: góc nhìn buyer KHÔNG lộ buyerReputation / estimatedPlatformFeeAmount / estimatedSellerPayoutAmount
-        PurchaseRequestResponse buyerC04 = purchaseRequestService.getDetail(buyer1Id, String.valueOf(pr1Created.id()));
-        assertNull(buyerC04.buyerReputation());
-        assertNull(buyerC04.estimatedPlatformFeeAmount());
-        assertNull(buyerC04.estimatedSellerPayoutAmount());
-
-        JsonNode buyerC04Json = jsonMapper.readTree(jsonMapper.writeValueAsString(buyerC04));
-        assertFalse(buyerC04Json.has("buyerReputation"));
-        assertFalse(buyerC04Json.has("estimatedPlatformFeeAmount"));
-        assertFalse(buyerC04Json.has("estimatedSellerPayoutAmount"));
-        assertFalse(buyerC04Json.has("phoneVerified"));
     }
 
     private CreateListingRequest buildCreateReq(
@@ -532,8 +453,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
             LocalDate warrantyUntil,
             String includedAccessories,
             boolean hasDefects,
-            String knownDefects,
-            boolean allowNegotiation
+            String knownDefects
     ) {
         return buildCreateReq(
                 categoryId,
@@ -546,8 +466,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 warrantyUntil,
                 includedAccessories,
                 hasDefects,
-                knownDefects,
-                allowNegotiation
+                knownDefects
         );
     }
 
@@ -562,8 +481,7 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
             LocalDate warrantyUntil,
             String includedAccessories,
             boolean hasDefects,
-            String knownDefects,
-            boolean allowNegotiation
+            String knownDefects
     ) {
         return new CreateListingRequest(
                 "Sản phẩm kiểm thử",
@@ -578,7 +496,6 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 "Thành phố Hồ Chí Minh",
                 "Phường Bến Thành",
                 List.of(new CreateListingRequest.ImageInput(uploadToken, 1))
@@ -663,52 +580,35 @@ class Wave4ListingDetailsAndReputationIntegrationTest {
         }, listingKh);
         Long listingId = listingKh.getKey().longValue();
 
-        KeyHolder prKh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Test', '0912345678', '10 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'ACCEPTED', ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setTimestamp(3, Timestamp.valueOf(base));
-            ps.setTimestamp(4, Timestamp.valueOf(base.plusHours(48)));
-            return ps;
-        }, prKh);
-        Long prId = prKh.getKey().longValue();
-
         boolean isCompleted = "COMPLETED".equals(status);
         boolean isReturned = "RETURNED".equals(status);
         boolean isCanceled = "CANCELED".equals(status);
 
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, delivered_recorded_at, " +
                             "completed_at, cancel_code, canceled_at, cod_collected_at, cod_settled_at, cod_refunded_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
                             "'10 Lê Lợi', '0912345678', ?, ?, 1025000, ?, ?, ?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')"
             );
-            ps.setLong(1, prId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setString(5, status);
-            ps.setString(6, codStatus);
-            setTs(ps, 7, isCompleted || isReturned ? base.plusHours(1) : null);
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setString(4, status);
+            ps.setString(5, codStatus);
+            setTs(ps, 6, isCompleted || isReturned ? base.plusHours(1) : null);
+            setTs(ps, 7, isCompleted || isReturned ? base.plusHours(2) : null);
             setTs(ps, 8, isCompleted || isReturned ? base.plusHours(2) : null);
-            setTs(ps, 9, isCompleted || isReturned ? base.plusHours(2) : null);
-            setTs(ps, 10, isCompleted ? base.plusHours(3) : null);
-            if (cancelCode != null) ps.setString(11, cancelCode); else ps.setNull(11, java.sql.Types.VARCHAR);
-            setTs(ps, 12, isCanceled ? base.plusHours(1) : null);
-            setTs(ps, 13, isCompleted || isReturned ? base.plusHours(2) : null);
-            setTs(ps, 14, "SETTLED".equals(codStatus) ? base.plusDays(4) : null);
-            setTs(ps, 15, isReturned ? base.plusHours(4) : null);
+            setTs(ps, 9, isCompleted ? base.plusHours(3) : null);
+            if (cancelCode != null) ps.setString(10, cancelCode); else ps.setNull(10, java.sql.Types.VARCHAR);
+            setTs(ps, 11, isCanceled ? base.plusHours(1) : null);
+            setTs(ps, 12, isCompleted || isReturned ? base.plusHours(2) : null);
+            setTs(ps, 13, "SETTLED".equals(codStatus) ? base.plusDays(4) : null);
+            setTs(ps, 14, isReturned ? base.plusHours(4) : null);
+            ps.setTimestamp(15, Timestamp.valueOf(base));
             ps.setTimestamp(16, Timestamp.valueOf(base));
-            ps.setTimestamp(17, Timestamp.valueOf(base));
             return ps;
         });
     }

@@ -72,6 +72,13 @@ public class JwtSessionAuthenticationConverter
                     new SimpleGrantedAuthority("ROLE_ADMIN")
             );
 
+        } else if (user.getRole() == User.Role.SHIPPER
+                && user.getStatus() == User.Status.ACTIVE) {
+
+            authorities.add(
+                    new SimpleGrantedAuthority("ROLE_SHIPPER")
+            );
+
         } else if (user.getRole() == User.Role.USER) {
 
             authorities.add(

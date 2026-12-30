@@ -184,7 +184,6 @@ class VideoFlowsIntegrationTest {
                         "Pin zin và dây đeo",
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(imgToken, 1)),
@@ -225,7 +224,6 @@ class VideoFlowsIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(imgToken2, 1)),
@@ -295,8 +293,7 @@ class VideoFlowsIntegrationTest {
         Long listingId = insertListing(sellerId, categoryId, "Item " + tag, "IN_TRANSACTION");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Long reqId = insertPurchaseRequest(listingId, restrictedBuyerId, now.minusHours(10));
-        Long orderId = insertDeliveredOrder(reqId, listingId, restrictedBuyerId, sellerId, now);
+        Long orderId = insertDeliveredOrder(listingId, restrictedBuyerId, sellerId, now);
 
         // 1. D01 không có cả ảnh lẫn video -> 422 INVALID_RETURN_EVIDENCE
         BusinessException emptyEvidence = assertThrows(
@@ -408,8 +405,7 @@ class VideoFlowsIntegrationTest {
         Long listingId = insertListing(badUserId, categoryId, "Item " + tag, "IN_TRANSACTION");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Long reqId = insertPurchaseRequest(listingId, restrictedUserId, now.minusHours(10));
-        Long orderId = insertDeliveredOrder(reqId, listingId, restrictedUserId, badUserId, now);
+        Long orderId = insertDeliveredOrder(listingId, restrictedUserId, badUserId, now);
 
         // 1. USER_REPORT không có content, ảnh hay video -> 422 REPORT_EVIDENCE_REQUIRED
         BusinessException noEvidence = assertThrows(
@@ -527,26 +523,7 @@ class VideoFlowsIntegrationTest {
         return kh.getKey().longValue();
     }
 
-    private Long insertPurchaseRequest(Long listingId, Long buyerId, LocalDateTime createdAt) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Buyer Test', '0912345678', '123 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'ACCEPTED', ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setTimestamp(3, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(4, Timestamp.valueOf(createdAt.plusHours(48)));
-            return ps;
-        }, kh);
-        return kh.getKey().longValue();
-    }
-
     private Long insertDeliveredOrder(
-            Long requestId,
             Long listingId,
             Long buyerId,
             Long sellerId,
@@ -555,24 +532,23 @@ class VideoFlowsIntegrationTest {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, " +
                             "delivered_recorded_at, cod_collected_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bến Thành', 'Thành phố Hồ Chí Minh', " +
                             "'123 Lê Lợi', '0912345678', 'DELIVERED', 'HELD', 1025000, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')",
                     Statement.RETURN_GENERATED_KEYS
             );
-            ps.setLong(1, requestId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setTimestamp(5, Timestamp.valueOf(now.minusHours(5)));
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setTimestamp(4, Timestamp.valueOf(now.minusHours(5)));
+            ps.setTimestamp(5, Timestamp.valueOf(now.minusHours(2)));
             ps.setTimestamp(6, Timestamp.valueOf(now.minusHours(2)));
             ps.setTimestamp(7, Timestamp.valueOf(now.minusHours(2)));
-            ps.setTimestamp(8, Timestamp.valueOf(now.minusHours(2)));
+            ps.setTimestamp(8, Timestamp.valueOf(now.minusHours(10)));
             ps.setTimestamp(9, Timestamp.valueOf(now.minusHours(10)));
-            ps.setTimestamp(10, Timestamp.valueOf(now.minusHours(10)));
             return ps;
         }, kh);
         return kh.getKey().longValue();

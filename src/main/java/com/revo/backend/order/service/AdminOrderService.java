@@ -148,6 +148,7 @@ public class AdminOrderService {
                             order.getId(),
                             order.getBuyer().getId(),
                             order.getSeller().getId(),
+                            order.getShipper() == null ? null : order.getShipper().getId(),
                             order.getStatus(),
                             order.getCodStatus(),
                             order.getPaymentMethod(),

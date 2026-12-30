@@ -199,10 +199,10 @@ DROP TABLE IF EXISTS `orders`;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `orders` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `purchase_request_id` bigint unsigned NOT NULL,
   `listing_id` bigint unsigned NOT NULL,
   `buyer_id` bigint unsigned NOT NULL,
   `seller_id` bigint unsigned NOT NULL,
+  `shipper_id` bigint unsigned DEFAULT NULL,
   `transaction_price` bigint unsigned NOT NULL,
   `shipping_fee` bigint unsigned NOT NULL DEFAULT '0',
   `platform_fee_rate` decimal(5,2) NOT NULL DEFAULT '0.00',
@@ -210,6 +210,7 @@ CREATE TABLE `orders` (
   `seller_payout_amount` bigint unsigned NOT NULL DEFAULT '0',
   `recipient_name` varchar(120) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `delivery_ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
+  `note` varchar(2000) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `delivery_province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `delivery_address_line` varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `recipient_phone` varchar(20) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -234,12 +235,12 @@ CREATE TABLE `orders` (
   `payment_method` varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'COD',
   `payment_expires_at` datetime(3) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_orders_request` (`purchase_request_id`),
   UNIQUE KEY `uq_orders_id_buyer` (`id`,`buyer_id`),
   UNIQUE KEY `uq_orders_active_listing` (`active_listing_id`),
   KEY `idx_orders_listing_created` (`listing_id`,`created_at`),
   KEY `idx_orders_buyer_created` (`buyer_id`,`created_at`),
   KEY `idx_orders_seller_created` (`seller_id`,`created_at`),
+  KEY `idx_orders_shipper_status` (`shipper_id`,`status`,`created_at`),
   KEY `idx_orders_status` (`status`,`created_at`),
   KEY `idx_orders_cod` (`cod_status`,`delivered_at`),
   KEY `idx_orders_canceled_by` (`canceled_by`),
@@ -248,8 +249,8 @@ CREATE TABLE `orders` (
   CONSTRAINT `fk_orders_buyer` FOREIGN KEY (`buyer_id`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_orders_cancel_actor` FOREIGN KEY (`canceled_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_orders_listing` FOREIGN KEY (`listing_id`) REFERENCES `product_listings` (`id`),
-  CONSTRAINT `fk_orders_request` FOREIGN KEY (`purchase_request_id`) REFERENCES `purchase_requests` (`id`),
   CONSTRAINT `fk_orders_seller` FOREIGN KEY (`seller_id`) REFERENCES `users` (`id`),
+  CONSTRAINT `fk_orders_shipper` FOREIGN KEY (`shipper_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_orders_cancel_code` CHECK (((`cancel_code` is null) or (`cancel_code` in (_utf8mb4'BUYER_CANCEL_BEFORE_PICKUP',_utf8mb4'SELLER_CANCEL_BEFORE_PICKUP',_utf8mb4'BUYER_CANCEL_IN_TRANSIT',_utf8mb4'PAYMENT_EXPIRED',_utf8mb4'PICKUP_EXPIRED',_utf8mb4'PICKUP_FAILED',_utf8mb4'DELIVERY_FAILED',_utf8mb4'ADMIN_HIDE',_utf8mb4'USER_RESTRICTED')))),
   CONSTRAINT `chk_orders_canceled_at` CHECK (((`status` <> _utf8mb4'CANCELED') or (`canceled_at` is not null))),
   CONSTRAINT `chk_orders_canceled_cod` CHECK (((`status` <> _utf8mb4'CANCELED') or (`cod_status` in (_utf8mb4'NO_COLLECTION',_utf8mb4'REFUNDED')))),
@@ -352,7 +353,6 @@ CREATE TABLE `product_listings` (
   `included_accessories` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `has_defects` tinyint(1) NOT NULL DEFAULT '0',
   `known_defects` varchar(500) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
-  `allow_negotiation` tinyint(1) NOT NULL DEFAULT '1',
   `video_url` varchar(2048) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
   `province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
   `ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -378,46 +378,6 @@ CREATE TABLE `product_listings` (
   CONSTRAINT `chk_listings_status` CHECK ((`status` in (_utf8mb4'AVAILABLE',_utf8mb4'IN_TRANSACTION',_utf8mb4'HIDDEN',_utf8mb4'SOLD'))),
   CONSTRAINT `chk_listings_warranty` CHECK (((`warranty_type` in (_utf8mb4'NONE',_utf8mb4'MANUFACTURER',_utf8mb4'SHOP')) and ((`warranty_type` <> _utf8mb4'NONE') or (`warranty_until` is null))))
 ) ENGINE=InnoDB AUTO_INCREMENT=199 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `purchase_requests`
---
-
-DROP TABLE IF EXISTS `purchase_requests`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `purchase_requests` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `listing_id` bigint unsigned NOT NULL,
-  `buyer_id` bigint unsigned NOT NULL,
-  `offered_price` bigint unsigned NOT NULL,
-  `shipping_fee` bigint unsigned NOT NULL DEFAULT '0',
-  `recipient_name` varchar(120) COLLATE utf8mb4_0900_as_ci NOT NULL,
-  `recipient_phone` varchar(20) COLLATE utf8mb4_0900_as_ci NOT NULL,
-  `delivery_address_line` varchar(255) COLLATE utf8mb4_0900_as_ci NOT NULL,
-  `delivery_province` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
-  `delivery_ward` varchar(100) COLLATE utf8mb4_0900_as_ci NOT NULL,
-  `note` varchar(2000) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
-  `status` varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'PENDING',
-  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `responded_at` datetime(3) DEFAULT NULL,
-  `expires_at` datetime(3) NOT NULL,
-  `pending_buyer_id` bigint unsigned GENERATED ALWAYS AS ((case when (`status` = _utf8mb4'PENDING') then `buyer_id` else NULL end)) VIRTUAL,
-  `payment_method` varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL DEFAULT 'COD',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_request_pending_buyer` (`listing_id`,`pending_buyer_id`),
-  KEY `idx_requests_listing_status` (`listing_id`,`status`,`created_at`),
-  KEY `idx_requests_buyer_status` (`buyer_id`,`status`,`created_at`),
-  KEY `idx_requests_expiry` (`status`,`expires_at`),
-  CONSTRAINT `fk_requests_buyer` FOREIGN KEY (`buyer_id`) REFERENCES `users` (`id`),
-  CONSTRAINT `fk_requests_listing` FOREIGN KEY (`listing_id`) REFERENCES `product_listings` (`id`),
-  CONSTRAINT `chk_requests_expiry` CHECK ((`expires_at` > `created_at`)),
-  CONSTRAINT `chk_requests_payment_method` CHECK ((`payment_method` in (_utf8mb4'COD',_utf8mb4'ONLINE'))),
-  CONSTRAINT `chk_requests_price` CHECK ((`offered_price` > 0)),
-  CONSTRAINT `chk_requests_shipping_fee` CHECK ((`shipping_fee` >= 0)),
-  CONSTRAINT `chk_requests_status` CHECK ((`status` in (_utf8mb4'PENDING',_utf8mb4'ACCEPTED',_utf8mb4'REJECTED',_utf8mb4'EXPIRED',_utf8mb4'ENDED')))
-) ENGINE=InnoDB AUTO_INCREMENT=97 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -499,6 +459,7 @@ CREATE TABLE `return_requests` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `order_id` bigint unsigned NOT NULL,
   `buyer_id` bigint unsigned NOT NULL,
+  `return_shipper_id` bigint unsigned DEFAULT NULL,
   `reason` text COLLATE utf8mb4_0900_as_ci NOT NULL,
   `evidence_images` json NOT NULL,
   `evidence_video_url` varchar(2048) COLLATE utf8mb4_0900_as_ci DEFAULT NULL,
@@ -519,12 +480,14 @@ CREATE TABLE `return_requests` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_returns_order` (`order_id`),
   KEY `idx_returns_buyer` (`buyer_id`,`created_at`),
+  KEY `idx_returns_shipper_status` (`return_shipper_id`,`status`,`created_at`),
   KEY `idx_returns_status` (`status`,`created_at`),
   KEY `idx_returns_seller_deadline` (`status`,`seller_response_deadline`),
   KEY `idx_returns_processed_by` (`processed_by`),
   KEY `fk_returns_order_buyer` (`order_id`,`buyer_id`),
   CONSTRAINT `fk_returns_order_buyer` FOREIGN KEY (`order_id`, `buyer_id`) REFERENCES `orders` (`id`, `buyer_id`),
   CONSTRAINT `fk_returns_processed_by` FOREIGN KEY (`processed_by`) REFERENCES `users` (`id`),
+  CONSTRAINT `fk_returns_shipper` FOREIGN KEY (`return_shipper_id`) REFERENCES `users` (`id`),
   CONSTRAINT `chk_returns_decision` CHECK ((((`status` <> _utf8mb4'REJECTED') or ((`processed_by` is not null) and (`processed_at` is not null) and (`admin_reason` is not null) and (char_length(trim(`admin_reason`)) > 0))) and ((`status` <> _utf8mb4'AWAITING_HANDOVER') or ((`return_deadline` is not null) and (((`processed_by` is not null) and (`processed_at` is not null)) or ((`seller_response_action` = _utf8mb4'AGREE') and (`seller_responded_at` is not null))))) and ((`status` <> _utf8mb4'RETURNING') or (`handed_over_at` is not null)) and ((`status` <> _utf8mb4'RETURNED') or (`returned_at` is not null)))),
   CONSTRAINT `chk_returns_images` CHECK (((json_type(`evidence_images`) = _utf8mb4'ARRAY') and (json_length(`evidence_images`) <= 5) and ((json_length(`evidence_images`) >= 1) or (`evidence_video_url` is not null)))),
   CONSTRAINT `chk_returns_reason` CHECK ((char_length(trim(`reason`)) > 0)),
@@ -592,7 +555,7 @@ CREATE TABLE `users` (
   KEY `idx_users_status_role` (`status`,`role`),
   CONSTRAINT `chk_users_contact` CHECK ((((`email` is not null) or (`phone` is not null)) and ((`email` is null) or (char_length(trim(`email`)) > 0)) and ((`phone` is null) or (char_length(trim(`phone`)) > 0)))),
   CONSTRAINT `chk_users_phone_verified` CHECK (((`phone_verified` = 0) or ((`phone` is not null) and (trim(`phone`) <> _utf8mb4'')))),
-  CONSTRAINT `chk_users_role` CHECK ((`role` in (_utf8mb4'USER',_utf8mb4'ADMIN'))),
+  CONSTRAINT `chk_users_role` CHECK ((`role` in (_utf8mb4'USER',_utf8mb4'ADMIN',_utf8mb4'SHIPPER'))),
   CONSTRAINT `chk_users_status` CHECK ((`status` in (_utf8mb4'PENDING_VERIFICATION',_utf8mb4'ACTIVE',_utf8mb4'RESTRICTED')))
 ) ENGINE=InnoDB AUTO_INCREMENT=58 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

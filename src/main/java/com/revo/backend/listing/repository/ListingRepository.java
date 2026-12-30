@@ -27,17 +27,6 @@ public interface ListingRepository
 
     @Query(value = """
         SELECT COUNT(*)
-        FROM purchase_requests
-        WHERE listing_id = :listingId
-          AND status = 'PENDING'
-          AND expires_at >= UTC_TIMESTAMP(3)
-        """, nativeQuery = true)
-    long countPendingRequests(
-            @Param("listingId") Long listingId
-    );
-
-    @Query(value = """
-        SELECT COUNT(*)
         FROM orders
         WHERE listing_id = :listingId
           AND status IN (
@@ -112,18 +101,6 @@ public interface ListingRepository
     );
 
 
-
-    @Query(value = """
-    SELECT pr.listing_id
-    FROM purchase_requests pr
-    WHERE pr.listing_id IN (:listingIds)
-      AND pr.status = 'PENDING'
-      AND pr.expires_at >= UTC_TIMESTAMP(3)
-    GROUP BY pr.listing_id
-    """, nativeQuery = true)
-    List<Long> findListingIdsWithPendingRequests(
-            @Param("listingIds") Collection<Long> listingIds
-    );
 
     @Query(value = """
     SELECT o.listing_id

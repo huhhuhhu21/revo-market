@@ -27,11 +27,6 @@ import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.order.repository.ReturnRequestRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.payment.service.OrderPaymentEmailService;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.entity.PurchaseRequest;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
-import com.revo.backend.purchase.service.PurchaseRequestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -58,7 +53,6 @@ class Wave1OrderAndReturnTest {
     private MediaService mediaService;
     private ListingRepository listingRepository;
     private PaymentTransactionRepository txRepository;
-    private PurchaseRequestRepository purchaseRequestRepository;
     private OrderTimeoutConfig timeoutConfig;
 
     private OrderService orderService;
@@ -66,7 +60,6 @@ class Wave1OrderAndReturnTest {
     private AutoCompletionService autoCompletionService;
     private AutoCompletionJob autoCompletionJob;
     private CodSettlementService codSettlementService;
-    private PurchaseRequestService purchaseRequestService;
 
     @BeforeEach
     void setUp() {
@@ -77,7 +70,6 @@ class Wave1OrderAndReturnTest {
         mediaService = mock(MediaService.class);
         listingRepository = mock(ListingRepository.class);
         txRepository = mock(PaymentTransactionRepository.class);
-        purchaseRequestRepository = mock(PurchaseRequestRepository.class);
         LocationService locationService = mock(LocationService.class);
         ShippingFeeService shippingFeeService = mock(ShippingFeeService.class);
         PlatformFeeService platformFeeService = new PlatformFeeService(new PlatformFeeConfig(
@@ -89,7 +81,7 @@ class Wave1OrderAndReturnTest {
                 150_000L
         ));
 
-        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 720L, 15L, 15L);
+        timeoutConfig = new OrderTimeoutConfig(2880L, 2880L, 1440L, 2880L, 2880L, 4320L, 15L, 15L);
         OrderPaymentEmailService orderPaymentEmailService = mock(OrderPaymentEmailService.class);
 
         orderService = new OrderService(
@@ -99,7 +91,11 @@ class Wave1OrderAndReturnTest {
                 timeoutConfig,
                 txRepository,
                 userRepository,
-                orderPaymentEmailService
+                orderPaymentEmailService,
+                locationService,
+                shippingFeeService,
+                platformFeeService,
+                new ContactLeakFilter()
         );
         returnRequestService = new ReturnRequestService(
                 orderRepository,
@@ -128,19 +124,6 @@ class Wave1OrderAndReturnTest {
                 notificationRepository,
                 timeoutConfig
         );
-        purchaseRequestService = new PurchaseRequestService(
-                userRepository,
-                listingRepository,
-                purchaseRequestRepository,
-                notificationRepository,
-                orderRepository,
-                timeoutConfig,
-                locationService,
-                shippingFeeService,
-                platformFeeService,
-                new ContactLeakFilter(),
-                orderPaymentEmailService
-        );
     }
 
     @Test
@@ -148,10 +131,9 @@ class Wave1OrderAndReturnTest {
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE, true);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE, true);
         ProductListing listing = makeListing(50L, seller, ListingStatus.IN_TRANSACTION);
-        PurchaseRequest request = makePurchaseRequest(10L, listing, buyer, "0912345678", "123 Lê Lợi");
 
         LocalDateTime createdAt = LocalDateTime.now(ZoneOffset.UTC).minusHours(60).truncatedTo(ChronoUnit.MILLIS);
-        Order order = makeOrder(100L, request, listing, buyer, seller, OrderStatus.IN_TRANSIT, CodStatus.NOT_COLLECTED, createdAt);
+        Order order = makeOrder(100L, listing, buyer, seller, OrderStatus.IN_TRANSIT, CodStatus.NOT_COLLECTED, createdAt, "0912345678", "123 Lê Lợi");
         ReflectionTestUtils.setField(order, "pickedUpAt", createdAt.plusHours(1));
 
         LocalDateTime actualAt = createdAt.plusHours(10); // 50h trước hiện tại
@@ -175,13 +157,12 @@ class Wave1OrderAndReturnTest {
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE, true);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE, true);
         ProductListing listing = makeListing(50L, seller, ListingStatus.IN_TRANSACTION);
-        PurchaseRequest request = makePurchaseRequest(10L, listing, buyer, "0912345678", "123 Lê Lợi");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime actualAt = now.minusHours(50);       // Lùi 50 giờ (> 48h)
         LocalDateTime recordedAt = now.minusHours(1);      // Hệ thống mới ghi nhận 1 giờ trước
 
-        Order deliveredOrder = makeOrder(101L, request, listing, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(60));
+        Order deliveredOrder = makeOrder(101L, listing, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(60), "0912345678", "123 Lê Lợi");
         ReflectionTestUtils.setField(deliveredOrder, "pickedUpAt", now.minusHours(55));
         ReflectionTestUtils.setField(deliveredOrder, "deliveredAt", actualAt);
         ReflectionTestUtils.setField(deliveredOrder, "deliveredRecordedAt", recordedAt);
@@ -230,7 +211,7 @@ class Wave1OrderAndReturnTest {
         assertEquals(ReturnStatus.PENDING_SELLER_RESPONSE, result.response().status());
 
         // 4. CodSettlementService và Order.settleCod KHÔNG quyết toán COD khi deliveredAt quá 72h nhưng deliveredRecordedAt chưa đủ 72h.
-        Order completedOrder = makeOrder(102L, request, listing, buyer, seller, OrderStatus.COMPLETED, CodStatus.HELD, now.minusHours(90));
+        Order completedOrder = makeOrder(102L, listing, buyer, seller, OrderStatus.COMPLETED, CodStatus.HELD, now.minusHours(90), "0912345678", "123 Lê Lợi");
         ReflectionTestUtils.setField(completedOrder, "pickedUpAt", now.minusHours(85));
         ReflectionTestUtils.setField(completedOrder, "deliveredAt", now.minusHours(80));
         ReflectionTestUtils.setField(completedOrder, "deliveredRecordedAt", now.minusHours(20));
@@ -248,10 +229,9 @@ class Wave1OrderAndReturnTest {
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE, true);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE, true);
         ProductListing listing = makeListing(50L, seller, ListingStatus.IN_TRANSACTION);
-        PurchaseRequest request = makePurchaseRequest(10L, listing, buyer, "0912345678", "123 Lê Lợi");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Order order = makeOrder(103L, request, listing, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(60));
+        Order order = makeOrder(103L, listing, buyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(60), "0912345678", "123 Lê Lợi");
         ReflectionTestUtils.setField(order, "deliveredAt", now.minusHours(50));
         ReflectionTestUtils.setField(order, "deliveredRecordedAt", now.minusHours(49));
         ReflectionTestUtils.setField(order, "codCollectedAt", now.minusHours(49));
@@ -273,10 +253,9 @@ class Wave1OrderAndReturnTest {
         User restrictedBuyer = makeUser(20L, User.Role.USER, User.Status.RESTRICTED, true);
         User seller = makeUser(21L, User.Role.USER, User.Status.ACTIVE, true);
         ProductListing listing = makeListing(51L, seller, ListingStatus.IN_TRANSACTION);
-        PurchaseRequest request = makePurchaseRequest(11L, listing, restrictedBuyer, "0912345678", "45 Nguyễn Huệ");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Order order = makeOrder(200L, request, listing, restrictedBuyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(5));
+        Order order = makeOrder(200L, listing, restrictedBuyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(5), "0912345678", "45 Nguyễn Huệ");
         ReflectionTestUtils.setField(order, "deliveredAt", now.minusHours(2));
         ReflectionTestUtils.setField(order, "deliveredRecordedAt", now.minusHours(1));
         ReflectionTestUtils.setField(order, "codCollectedAt", now.minusHours(1));
@@ -316,7 +295,7 @@ class Wave1OrderAndReturnTest {
 
         // Tài khoản chưa xác thực email vẫn bị chặn ở C09 và D01
         User unverifiedBuyer = makeUser(22L, User.Role.USER, User.Status.PENDING_VERIFICATION, false);
-        Order unverifiedOrder = makeOrder(201L, request, listing, unverifiedBuyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(5));
+        Order unverifiedOrder = makeOrder(201L, listing, unverifiedBuyer, seller, OrderStatus.DELIVERED, CodStatus.HELD, now.minusHours(5), "0912345678", "45 Nguyễn Huệ");
         ReflectionTestUtils.setField(unverifiedOrder, "deliveredAt", now.minusHours(2));
         ReflectionTestUtils.setField(unverifiedOrder, "deliveredRecordedAt", now.minusHours(1));
         ReflectionTestUtils.setField(unverifiedOrder, "codCollectedAt", now.minusHours(1));
@@ -336,39 +315,15 @@ class Wave1OrderAndReturnTest {
     }
 
     @Test
-    void c04AndC09MaskPhoneAndHideAddressLineForSellerButNotBuyerOrAdmin() {
+    void c09MasksPhoneAndHidesAddressLineForSellerButNotBuyerOrAdmin() {
         User admin = makeUser(1L, User.Role.ADMIN, User.Status.ACTIVE, true);
         User buyer = makeUser(2L, User.Role.USER, User.Status.ACTIVE, true);
         User seller = makeUser(3L, User.Role.USER, User.Status.ACTIVE, true);
         ProductListing listing = makeListing(60L, seller, ListingStatus.IN_TRANSACTION);
-        PurchaseRequest request = makePurchaseRequest(300L, listing, buyer, "0912345678", "123 Lê Lợi, Q1");
-
-        // C04: PurchaseRequestService.getDetail
-        when(purchaseRequestRepository.findById(300L)).thenReturn(Optional.of(request));
-        when(purchaseRequestRepository.findOrderLinks(List.of(300L))).thenReturn(List.of());
-
-        PurchaseRequestResponse sellerC04 = purchaseRequestService.getDetail(3L, "300");
-        assertEquals("Nguyễn Văn Mua", sellerC04.deliveryContact().recipientName());
-        assertEquals("09******78", sellerC04.deliveryContact().recipientPhone());
-        assertNull(sellerC04.deliveryContact().deliveryAddressLine());
-        assertEquals("Thành phố Hồ Chí Minh", sellerC04.deliveryContact().deliveryProvince());
-        assertEquals("Phường Bến Thành", sellerC04.deliveryContact().deliveryWard());
-
-        PurchaseRequestResponse buyerC04 = purchaseRequestService.getDetail(2L, "300");
-        assertEquals("0912345678", buyerC04.deliveryContact().recipientPhone());
-        assertEquals("123 Lê Lợi, Q1", buyerC04.deliveryContact().deliveryAddressLine());
-
-        // C04 với SĐT +84
-        PurchaseRequest plus84Request = makePurchaseRequest(301L, listing, buyer, "+84912345678", "99 Hai Bà Trưng");
-        when(purchaseRequestRepository.findById(301L)).thenReturn(Optional.of(plus84Request));
-        when(purchaseRequestRepository.findOrderLinks(List.of(301L))).thenReturn(List.of());
-        PurchaseRequestResponse sellerC04Plus84 = purchaseRequestService.getDetail(3L, "301");
-        assertEquals("+84******78", sellerC04Plus84.deliveryContact().recipientPhone());
-        assertNull(sellerC04Plus84.deliveryContact().deliveryAddressLine());
 
         // C09: OrderService.getOrderDetail
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Order order = makeOrder(400L, request, listing, buyer, seller, OrderStatus.PENDING_PICKUP, CodStatus.NOT_COLLECTED, now.minusHours(1));
+        Order order = makeOrder(400L, listing, buyer, seller, OrderStatus.PENDING_PICKUP, CodStatus.NOT_COLLECTED, now.minusHours(1), "0912345678", "123 Lê Lợi, Q1");
 
         mockOrderDetailQueries(400L, order, seller, false);
         OrderDetailResponse sellerC09 = orderService.getOrderDetail(3L, "400");
@@ -377,6 +332,13 @@ class Wave1OrderAndReturnTest {
         assertNull(sellerC09.deliveryContact().deliveryAddressLine());
         assertEquals("Thành phố Hồ Chí Minh", sellerC09.deliveryContact().deliveryProvince());
         assertEquals("Phường Bến Thành", sellerC09.deliveryContact().deliveryWard());
+
+        // Kiểm tra che SĐT dạng +84
+        Order plus84Order = makeOrder(401L, listing, buyer, seller, OrderStatus.PENDING_PICKUP, CodStatus.NOT_COLLECTED, now.minusHours(1), "+84912345678", "99 Hai Bà Trưng");
+        mockOrderDetailQueries(401L, plus84Order, seller, false);
+        OrderDetailResponse sellerC09Plus84 = orderService.getOrderDetail(3L, "401");
+        assertEquals("+84******78", sellerC09Plus84.deliveryContact().recipientPhone());
+        assertNull(sellerC09Plus84.deliveryContact().deliveryAddressLine());
 
         mockOrderDetailQueries(400L, order, buyer, false);
         OrderDetailResponse buyerC09 = orderService.getOrderDetail(2L, "400");
@@ -424,45 +386,19 @@ class Wave1OrderAndReturnTest {
         return listing;
     }
 
-    private static PurchaseRequest makePurchaseRequest(
-            Long id,
-            ProductListing listing,
-            User buyer,
-            String phone,
-            String addressLine
-    ) {
-        PurchaseRequest pr = instantiate(PurchaseRequest.class);
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        ReflectionTestUtils.setField(pr, "id", id);
-        ReflectionTestUtils.setField(pr, "listing", listing);
-        ReflectionTestUtils.setField(pr, "buyer", buyer);
-        ReflectionTestUtils.setField(pr, "offeredPrice", 1_000_000L);
-        ReflectionTestUtils.setField(pr, "shippingFee", 25_000L);
-        ReflectionTestUtils.setField(pr, "recipientName", "Nguyễn Văn Mua");
-        ReflectionTestUtils.setField(pr, "recipientPhone", phone);
-        ReflectionTestUtils.setField(pr, "deliveryAddressLine", addressLine);
-        ReflectionTestUtils.setField(pr, "deliveryProvince", "Thành phố Hồ Chí Minh");
-        ReflectionTestUtils.setField(pr, "deliveryWard", "Phường Bến Thành");
-        ReflectionTestUtils.setField(pr, "status", PurchaseRequestStatus.PENDING);
-        ReflectionTestUtils.setField(pr, "paymentMethod", PaymentMethod.COD);
-        ReflectionTestUtils.setField(pr, "createdAt", now.minusHours(1));
-        ReflectionTestUtils.setField(pr, "expiresAt", now.plusHours(47));
-        return pr;
-    }
-
     private static Order makeOrder(
             Long id,
-            PurchaseRequest pr,
             ProductListing listing,
             User buyer,
             User seller,
             OrderStatus status,
             CodStatus codStatus,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            String phone,
+            String addressLine
     ) {
         Order order = instantiate(Order.class);
         ReflectionTestUtils.setField(order, "id", id);
-        ReflectionTestUtils.setField(order, "purchaseRequest", pr);
         ReflectionTestUtils.setField(order, "listing", listing);
         ReflectionTestUtils.setField(order, "buyer", buyer);
         ReflectionTestUtils.setField(order, "seller", seller);
@@ -472,11 +408,11 @@ class Wave1OrderAndReturnTest {
         ReflectionTestUtils.setField(order, "platformFeeAmount", 50_000L);
         ReflectionTestUtils.setField(order, "sellerPayoutAmount", 950_000L);
         ReflectionTestUtils.setField(order, "codAmount", 1_025_000L);
-        ReflectionTestUtils.setField(order, "recipientName", pr.getRecipientName());
-        ReflectionTestUtils.setField(order, "recipientPhone", pr.getRecipientPhone());
-        ReflectionTestUtils.setField(order, "deliveryAddressLine", pr.getDeliveryAddressLine());
-        ReflectionTestUtils.setField(order, "deliveryProvince", pr.getDeliveryProvince());
-        ReflectionTestUtils.setField(order, "deliveryWard", pr.getDeliveryWard());
+        ReflectionTestUtils.setField(order, "recipientName", "Nguyễn Văn Mua");
+        ReflectionTestUtils.setField(order, "recipientPhone", phone);
+        ReflectionTestUtils.setField(order, "deliveryAddressLine", addressLine);
+        ReflectionTestUtils.setField(order, "deliveryProvince", "Thành phố Hồ Chí Minh");
+        ReflectionTestUtils.setField(order, "deliveryWard", "Phường Bến Thành");
         ReflectionTestUtils.setField(order, "paymentMethod", PaymentMethod.COD);
         ReflectionTestUtils.setField(order, "status", status);
         ReflectionTestUtils.setField(order, "codStatus", codStatus);

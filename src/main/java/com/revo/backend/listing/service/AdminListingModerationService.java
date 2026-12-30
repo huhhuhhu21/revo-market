@@ -247,7 +247,6 @@ public class AdminListingModerationService {
                 listing.getIncludedAccessories(),
                 listing.isHasDefects(),
                 listing.getKnownDefects(),
-                listing.isAllowNegotiation(),
                 listing.getProvince(),
                 listing.getWard(),
                 listing.getPickupAddressLine(),
@@ -370,7 +369,7 @@ public class AdminListingModerationService {
                         listing,
                         previous,
                         new ListingTransactionEffectService.Effects(
-                                0, false, returnShippingPending
+                                false, returnShippingPending
                         )
                 );
             }
@@ -559,7 +558,6 @@ public class AdminListingModerationService {
                 listing.isAdminHidden(),
                 listing.isDeleted(),
                 toModerationDto(moderation),
-                effects.endedRequests(),
                 effects.canceledOrder(),
                 effects.returnShippingPending()
         );

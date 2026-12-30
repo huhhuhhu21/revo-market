@@ -59,9 +59,6 @@ public class ProductListing {
     @Column(name = "known_defects", length = 500)
     private String knownDefects;
 
-    @Column(name = "allow_negotiation", nullable = false)
-    private boolean allowNegotiation = true;
-
     @Column(name = "video_url", length = 2048)
     private String videoUrl;
 
@@ -119,7 +116,6 @@ public class ProductListing {
     public String getIncludedAccessories() { return includedAccessories; }
     public boolean isHasDefects() { return hasDefects; }
     public String getKnownDefects() { return knownDefects; }
-    public boolean isAllowNegotiation() { return allowNegotiation; }
     public String getVideoUrl() { return videoUrl; }
     public String getProvince() { return province; }
     public String getWard() { return ward; }
@@ -160,7 +156,6 @@ public class ProductListing {
             String includedAccessories,
             boolean hasDefects,
             String knownDefects,
-            boolean allowNegotiation,
             String province,
             String ward
     ) {
@@ -178,7 +173,6 @@ public class ProductListing {
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 province,
                 ward,
                 null
@@ -199,7 +193,6 @@ public class ProductListing {
             String includedAccessories,
             boolean hasDefects,
             String knownDefects,
-            boolean allowNegotiation,
             String province,
             String ward,
             String pickupAddressLine
@@ -219,7 +212,6 @@ public class ProductListing {
         listing.includedAccessories = includedAccessories;
         listing.hasDefects = hasDefects;
         listing.knownDefects = knownDefects;
-        listing.allowNegotiation = allowNegotiation;
         listing.province = province;
         listing.ward = ward;
         listing.pickupAddressLine = pickupAddressLine;
@@ -233,7 +225,7 @@ public class ProductListing {
     }
 
     /**
-     * Ghi nhận toàn bộ 8 trường chi tiết đã được hợp nhất và xác thực từ JSON PATCH (B08),
+     * Ghi nhận toàn bộ 7 trường chi tiết đã được hợp nhất và xác thực từ JSON PATCH (B08),
      * cho phép phân biệt rõ trường bị bỏ qua với trường gửi null để xóa giá trị.
      */
     public void applyDetailFields(
@@ -243,8 +235,7 @@ public class ProductListing {
             LocalDate warrantyUntil,
             String includedAccessories,
             boolean hasDefects,
-            String knownDefects,
-            boolean allowNegotiation
+            String knownDefects
     ) {
         this.conditionGrade = conditionGrade;
         this.brand = brand;
@@ -253,7 +244,6 @@ public class ProductListing {
         this.includedAccessories = includedAccessories;
         this.hasDefects = hasDefects;
         this.knownDefects = knownDefects;
-        this.allowNegotiation = allowNegotiation;
     }
 
     public void applyEditablePatch(

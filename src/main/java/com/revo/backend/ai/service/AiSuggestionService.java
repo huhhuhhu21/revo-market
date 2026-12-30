@@ -155,8 +155,7 @@ public class AiSuggestionService {
                 throw new BusinessException(ErrorCode.LISTING_NOT_EDITABLE);
             }
 
-            if (listingRepository.countPendingRequests(listing.getId()) > 0
-                    || listingRepository.countActiveOrders(listing.getId()) > 0) {
+            if (listingRepository.countActiveOrders(listing.getId()) > 0) {
                 throw new BusinessException(ErrorCode.LISTING_LOCKED);
             }
 
@@ -239,7 +238,7 @@ public class AiSuggestionService {
         DeepSeekSuggestionClient.RawSuggestion raw =
                 aiClient.suggest(description, aiImages, categoryCatalog.toString());
 
-        // 9. Hậu kiểm toàn bộ 12 trường để đảm bảo tương thích tuyệt đối với luật ListingService.create.
+        // 9. Hậu kiểm toàn bộ 11 trường để đảm bảo tương thích tuyệt đối với luật ListingService.create.
         return postProcessSuggestion(raw, allowedCategories);
     }
 
@@ -423,13 +422,6 @@ public class AiSuggestionService {
             knownDefects = null;
         }
 
-        // 9.9. allowNegotiation (true / false / null).
-        Boolean allowNegotiation = raw.allowNegotiation();
-        if (raw.invalidAllowNegotiation()) {
-            allowNegotiation = null;
-            warnings.add("AI trả về tùy chọn thương lượng giá không hợp lệ nên đã được bỏ qua.");
-        }
-
         return new ListingSuggestionResponse(
                 title,
                 suggestedCategory,
@@ -442,7 +434,6 @@ public class AiSuggestionService {
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 warnings
         );
     }

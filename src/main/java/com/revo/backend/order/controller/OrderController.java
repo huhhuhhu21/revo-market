@@ -1,8 +1,10 @@
 package com.revo.backend.order.controller;
 
+import com.revo.backend.order.dto.CreateOrderRequest;
 import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.dto.OrderPageResponse;
 import com.revo.backend.order.service.OrderService;
+import jakarta.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,6 +25,16 @@ public class OrderController {
 
     public OrderController(OrderService orderService) {
         this.orderService = orderService;
+    }
+
+    @PostMapping
+    public ResponseEntity<OrderDetailResponse> createOrder(
+            @Valid @RequestBody CreateOrderRequest request,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Long currentUserId = Long.parseLong(jwt.getSubject());
+        OrderDetailResponse created = orderService.createOrder(currentUserId, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @GetMapping

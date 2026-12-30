@@ -5,9 +5,14 @@ import com.revo.backend.auth.repository.UserRepository;
 import com.revo.backend.common.exception.BusinessException;
 import com.revo.backend.common.exception.ErrorCode;
 import com.revo.backend.common.util.ContactMaskingUtils;
+import com.revo.backend.common.validation.ContactLeakFilter;
 import com.revo.backend.config.OrderTimeoutConfig;
 import com.revo.backend.listing.entity.ListingStatus;
 import com.revo.backend.listing.entity.ProductListing;
+import com.revo.backend.location.entity.ServiceWard;
+import com.revo.backend.location.service.LocationService;
+import com.revo.backend.location.service.ShippingFeeService;
+import com.revo.backend.order.dto.CreateOrderRequest;
 import com.revo.backend.order.dto.OrderCardResponse;
 import com.revo.backend.order.dto.OrderPageResponse;
 import com.revo.backend.order.entity.Order;
@@ -18,12 +23,15 @@ import com.revo.backend.order.entity.PaymentMethod;
 import com.revo.backend.order.repository.OrderRepository;
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.payment.service.OrderPaymentEmailService;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.SQLException;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -60,6 +68,10 @@ public class OrderService {
     private final PaymentTransactionRepository txRepository;
     private final UserRepository userRepository;
     private final OrderPaymentEmailService orderPaymentEmailService;
+    private final LocationService locationService;
+    private final ShippingFeeService shippingFeeService;
+    private final PlatformFeeService platformFeeService;
+    private final ContactLeakFilter contactLeakFilter;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -71,7 +83,11 @@ public class OrderService {
             OrderTimeoutConfig timeoutConfig,
             PaymentTransactionRepository txRepository,
             UserRepository userRepository,
-            OrderPaymentEmailService orderPaymentEmailService
+            OrderPaymentEmailService orderPaymentEmailService,
+            LocationService locationService,
+            ShippingFeeService shippingFeeService,
+            PlatformFeeService platformFeeService,
+            ContactLeakFilter contactLeakFilter
     ) {
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
@@ -80,6 +96,211 @@ public class OrderService {
         this.txRepository = txRepository;
         this.userRepository = userRepository;
         this.orderPaymentEmailService = orderPaymentEmailService;
+        this.locationService = locationService;
+        this.shippingFeeService = shippingFeeService;
+        this.platformFeeService = platformFeeService;
+        this.contactLeakFilter = contactLeakFilter;
+    }
+
+    /**
+     * Đặt mua trực tiếp đúng giá niêm yết (POST /api/v1/orders).
+     * - ONLINE: tạo đơn PENDING_PAYMENT với hạn thanh toán app.timeout.payment-minutes (15 phút).
+     * - COD: tạo thẳng đơn PENDING_PICKUP chờ lấy hàng.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderDetailResponse createOrder(Long buyerId, CreateOrderRequest input) {
+        // 1. Đọc scalar sellerId không khóa để khóa User[S] theo thứ tự min(id) -> max(id)
+        //    TRƯỚC khi khóa Listing[X] nhằm chống deadlock với AdminRestrictionService.
+        Long sellerId = listingRepository.findSellerIdById(input.listingId()).orElse(null);
+
+        User buyer;
+        User seller = null;
+        if (sellerId == null || buyerId.equals(sellerId)) {
+            buyer = userRepository.findByIdForShare(buyerId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+            if (buyerId.equals(sellerId)) {
+                seller = buyer;
+            }
+        } else {
+            Long firstUserId = Math.min(buyerId, sellerId);
+            Long secondUserId = Math.max(buyerId, sellerId);
+            User firstUser = userRepository.findByIdForShare(firstUserId).orElse(null);
+            User secondUser = userRepository.findByIdForShare(secondUserId).orElse(null);
+            buyer = buyerId.equals(firstUserId) ? firstUser : secondUser;
+            seller = sellerId.equals(firstUserId) ? firstUser : secondUser;
+            if (buyer == null) {
+                throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            }
+        }
+
+        ensureEligibleBuyer(buyer);
+
+        if (orderRepository.countBuyerWithSavedAddress(buyerId) == 0) {
+            throw new BusinessException(ErrorCode.DELIVERY_ADDRESS_REQUIRED);
+        }
+
+        String recipientName = requiredText(input.recipientName());
+        String recipientPhone = requiredText(input.recipientPhone());
+        String addressLine = requiredText(input.deliveryAddressLine());
+        String province = requiredText(input.deliveryProvince());
+        String ward = requiredText(input.deliveryWard());
+        String note = input.note() == null ? null : input.note().trim();
+        if (note != null && note.isEmpty()) {
+            note = null;
+        }
+        if (note != null) {
+            contactLeakFilter.validate(note);
+        }
+
+        if (!recipientPhone.matches("(?:0\\d{9}|\\+84\\d{9})")) {
+            throw new BusinessException(ErrorCode.INVALID_DELIVERY_CONTACT);
+        }
+        if (recipientName.isEmpty() || addressLine.isEmpty()
+                || province.isEmpty() || ward.isEmpty()) {
+            throw new BusinessException(ErrorCode.DELIVERY_ADDRESS_REQUIRED);
+        }
+
+        ServiceWard canonicalDeliveryWard = locationService.requireActiveWard(province, ward);
+        province = canonicalDeliveryWard.getProvince();
+        ward = canonicalDeliveryWard.getName();
+
+        if (sellerId == null) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        }
+
+        // 2. Khóa bài đăng để chống 2 người cùng đặt mua 1 sản phẩm độc bản.
+        ProductListing listing = listingRepository.findByIdForUpdate(input.listingId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
+
+        if (listing.isDeleted()) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
+        }
+        if (!listing.getSeller().getId().equals(sellerId)) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
+        }
+        if (buyerId.equals(listing.getSeller().getId())) {
+            throw new BusinessException(ErrorCode.CANNOT_BUY_OWN_LISTING);
+        }
+        if (listing.getStatus() != ListingStatus.AVAILABLE
+                || listing.isAdminHidden()
+                || listing.getHiddenReasonType() != null) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
+        }
+        if (seller == null
+                || !isEligibleParticipant(seller)
+                || listingRepository.countActiveOrders(listing.getId()) > 0) {
+            throw new BusinessException(ErrorCode.LISTING_NOT_AVAILABLE);
+        }
+
+        PaymentMethod paymentMethod = input.paymentMethod() == null
+                ? PaymentMethod.COD
+                : input.paymentMethod();
+
+        ServiceWard fromWard = locationService.resolveWardForShipping(
+                listing.getProvince(),
+                listing.getWard()
+        );
+        long shippingFee = shippingFeeService.calculateFee(fromWard, canonicalDeliveryWard);
+
+        long listedPrice = listing.getListedPrice();
+        try {
+            long totalAmount = Math.addExact(listedPrice, shippingFee);
+            Math.multiplyExact(totalAmount, 100L);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
+
+        listing.markInTransaction();
+        listingRepository.saveAndFlush(listing);
+
+        PlatformFeeService.PlatformFeeBreakdown platformFee =
+                platformFeeService.calculate(listedPrice);
+
+        Order newOrder = Order.createDirect(
+                listing,
+                buyer,
+                seller,
+                shippingFee,
+                platformFee,
+                recipientName,
+                recipientPhone,
+                addressLine,
+                province,
+                ward,
+                note,
+                paymentMethod,
+                now,
+                timeoutConfig.getPaymentMinutes()
+        );
+
+        try {
+            newOrder = orderRepository.saveAndFlush(newOrder);
+        } catch (DataIntegrityViolationException ex) {
+            if (isOrderUniqueConflict(ex)) {
+                throw new BusinessException(ErrorCode.ORDER_ALREADY_EXISTS);
+            }
+            throw ex;
+        }
+
+        if (paymentMethod == PaymentMethod.ONLINE) {
+            String paymentDuration = OrderTimeoutConfig.formatDuration(
+                    timeoutConfig.getPaymentMinutes()
+            );
+            notificationRepository.save(
+                    Notification.orderCreatedOnline(seller, newOrder.getId(), paymentDuration)
+            );
+            orderPaymentEmailService.scheduleOrderAwaitingPaymentEmails(newOrder);
+        } else {
+            notificationRepository.save(
+                    Notification.orderCreatedCod(seller, newOrder.getId())
+            );
+        }
+
+        return getOrderDetail(buyerId, newOrder.getId().toString());
+    }
+
+    private static String requiredText(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static void ensureEligibleBuyer(User user) {
+        if (user.getRole() != User.Role.USER) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (!user.isEmailVerified()
+                || user.getStatus() == User.Status.PENDING_VERIFICATION) {
+            throw new BusinessException(ErrorCode.ACCOUNT_NOT_VERIFIED);
+        }
+        if (user.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.ACCOUNT_RESTRICTED);
+        }
+        if (!user.hasVerifiedPhone()) {
+            throw new BusinessException(ErrorCode.CONTACT_PHONE_REQUIRED);
+        }
+    }
+
+    private static boolean isEligibleParticipant(User user) {
+        return user.getRole() == User.Role.USER
+                && user.getStatus() == User.Status.ACTIVE
+                && user.isEmailVerified()
+                && user.hasVerifiedPhone();
+    }
+
+    private static boolean isOrderUniqueConflict(DataIntegrityViolationException ex) {
+        Throwable cause = ex;
+        while (cause != null) {
+            if (cause instanceof SQLException sql
+                    && sql.getErrorCode() == 1062
+                    && sql.getMessage() != null
+                    && sql.getMessage().contains("uq_orders_active_listing")) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
 
@@ -349,16 +570,16 @@ public class OrderService {
      * - Người mua: bài chưa xóa, không bị ADMIN ẩn, và (công khai khi seller ACTIVE + AVAILABLE/SOLD
      *   HOẶC buyer có đơn thuộc nhóm xem được trên bài IN_TRANSACTION/SOLD).
      */
-    private PurchaseRequestResponse.ListingRef buildListingRef(
+    private OrderDetailResponse.ListingRef buildListingRef(
             Order order,
             boolean isBuyer,
-            boolean isAdmin
+            boolean isPrivilegedViewer
     ) {
         ProductListing listing = order.getListing();
 
         boolean detailAccessible;
 
-        if (!isBuyer || isAdmin) {
+        if (!isBuyer || isPrivilegedViewer) {
             detailAccessible = !listing.isDeleted();
         } else {
             User seller = order.getSeller();
@@ -390,7 +611,7 @@ public class OrderService {
                             && (publiclyAccessible || transactionAccessible);
         }
 
-        return new PurchaseRequestResponse.ListingRef(
+        return new OrderDetailResponse.ListingRef(
                 listing.getId(),
                 detailAccessible ? listing.getTitle() : null,
                 detailAccessible
@@ -405,22 +626,42 @@ public class OrderService {
         // 1. Kiểm tra ID.
         Long orderId = parseOrderId(rawOrderId);
 
-        // 2. Cho phép Buyer, Seller của đơn hoặc ADMIN ACTIVE đọc chi tiết đơn (C09).
-        boolean isAdmin = userRepository.findById(currentUserId)
-                .map(u -> u.getRole() == User.Role.ADMIN && u.getStatus() == User.Status.ACTIVE)
-                .orElse(false);
+        // 2. Cho phép Buyer, Seller của đơn, ADMIN ACTIVE hoặc SHIPPER ACTIVE (đơn đang chờ lấy/được gán) đọc chi tiết đơn (C09).
+        User viewer = userRepository.findById(currentUserId).orElse(null);
+        boolean isAdmin = viewer != null
+                && viewer.getRole() == User.Role.ADMIN
+                && viewer.getStatus() == User.Status.ACTIVE;
+        boolean isShipper = viewer != null
+                && viewer.getRole() == User.Role.SHIPPER
+                && viewer.getStatus() == User.Status.ACTIVE;
 
-        Order order = (isAdmin
-                ? orderRepository.findOrderDetailById(orderId)
-                : orderRepository.findVisibleOrderDetail(orderId, currentUserId))
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.ORDER_NOT_FOUND
-                ));
+        Order order;
+        if (isAdmin) {
+            order = orderRepository.findOrderDetailById(orderId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+        } else if (isShipper) {
+            order = orderRepository.findOrderDetailById(orderId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+            boolean availableForPickup = order.getStatus() == OrderStatus.PENDING_PICKUP
+                    && order.getShipper() == null;
+            boolean assignedToShipper = order.getShipper() != null
+                    && order.getShipper().getId().equals(currentUserId);
+            boolean visibleViaReturn = !availableForPickup && !assignedToShipper
+                    && orderRepository.countShipperVisibleReturnForOrder(orderId, currentUserId) > 0;
+            if (!availableForPickup && !assignedToShipper && !visibleViaReturn) {
+                throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+            }
+        } else {
+            order = orderRepository.findVisibleOrderDetail(orderId, currentUserId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+        }
 
-        boolean isBuyer = !isAdmin && order.getBuyer()
+        boolean isPrivilegedViewer = isAdmin || isShipper;
+        boolean isBuyer = !isPrivilegedViewer && order.getBuyer()
                 .getId().equals(currentUserId);
-        boolean isParticipant = !isAdmin
-                && (isBuyer || order.getSeller().getId().equals(currentUserId));
+        boolean isSeller = !isPrivilegedViewer && order.getSeller()
+                .getId().equals(currentUserId);
+        boolean isParticipant = isBuyer || isSeller;
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
@@ -542,10 +783,10 @@ public class OrderService {
 
             if (canceledById.equals(order.getBuyer().getId())) {
                 actorType = "BUYER";
-            } else if (
-                    canceledById.equals(order.getSeller().getId())
-            ) {
+            } else if (canceledById.equals(order.getSeller().getId())) {
                 actorType = "SELLER";
+            } else if (order.getCanceledBy().getRole() == User.Role.SHIPPER) {
+                actorType = "SHIPPER";
             } else {
                 actorType = "ADMIN";
             }
@@ -562,17 +803,17 @@ public class OrderService {
                 ? null
                 : utc(order.getPickupBaseTime().plusMinutes(timeoutConfig.getPickupDeadlineMinutes()));
 
-        // Phía người bán chỉ nhận SĐT đã che và ẩn địa chỉ chi tiết; BUYER và ADMIN giữ nguyên đầy đủ.
-        boolean isSellerViewer = !isBuyer && !isAdmin;
-        PurchaseRequestResponse.DeliveryContact deliveryContact = isSellerViewer
-                ? new PurchaseRequestResponse.DeliveryContact(
+        // Phía người bán chỉ nhận SĐT đã che và ẩn địa chỉ chi tiết; BUYER, ADMIN và SHIPPER giữ nguyên đầy đủ.
+        boolean isSellerViewer = isSeller;
+        OrderDetailResponse.DeliveryContact deliveryContact = isSellerViewer
+                ? new OrderDetailResponse.DeliveryContact(
                         order.getRecipientName(),
                         ContactMaskingUtils.maskPhone(order.getRecipientPhone()),
                         null,
                         order.getDeliveryProvince(),
                         order.getDeliveryWard()
                 )
-                : new PurchaseRequestResponse.DeliveryContact(
+                : new OrderDetailResponse.DeliveryContact(
                         order.getRecipientName(),
                         order.getRecipientPhone(),
                         order.getDeliveryAddressLine(),
@@ -580,18 +821,36 @@ public class OrderService {
                         order.getDeliveryWard()
                 );
 
+        // Thông tin điểm lấy hàng trả cho SHIPPER, ADMIN và SELLER (ẩn với BUYER để chống lộ SĐT/địa chỉ riêng của shop).
+        OrderDetailResponse.PickupContact pickupContact = (isAdmin || isShipper || isSeller)
+                ? new OrderDetailResponse.PickupContact(
+                        order.getSeller().getFullName(),
+                        order.getSeller().getPhone(),
+                        order.getListing().getPickupAddressLine(),
+                        order.getListing().getProvince(),
+                        order.getListing().getWard()
+                )
+                : null;
+
+        OrderDetailResponse.Party shipperParty = order.getShipper() == null
+                ? null
+                : new OrderDetailResponse.Party(
+                        order.getShipper().getId(),
+                        order.getShipper().getFullName()
+                );
+
         return new OrderDetailResponse(
                 order.getId(),
-                order.getPurchaseRequest().getId(),
-                buildListingRef(order, isBuyer, isAdmin),
-                new PurchaseRequestResponse.Party(
+                buildListingRef(order, isBuyer, isPrivilegedViewer),
+                new OrderDetailResponse.Party(
                         order.getBuyer().getId(),
                         order.getBuyer().getFullName()
                 ),
-                new PurchaseRequestResponse.Party(
+                new OrderDetailResponse.Party(
                         order.getSeller().getId(),
                         order.getSeller().getFullName()
                 ),
+                shipperParty,
                 order.getTransactionPrice(),
                 order.getPaymentMethod(),
                 order.getShippingFee(),
@@ -599,9 +858,11 @@ public class OrderService {
                 order.getPlatformFeeRate(),
                 order.getPlatformFeeAmount(),
                 order.getSellerPayoutAmount(),
+                order.getNote(),
                 order.getStatus(),
                 order.getCodStatus(),
                 deliveryContact,
+                pickupContact,
                 pickupDeadline,
                 utc(order.getPaymentExpiresAt()),
                 utc(order.getPickedUpAt()),

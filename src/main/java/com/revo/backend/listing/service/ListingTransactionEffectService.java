@@ -1,9 +1,6 @@
 
 package com.revo.backend.listing.service;
 
-import com.revo.backend.auth.entity.User;
-import com.revo.backend.auth.repository.UserRepository;
-
 import com.revo.backend.listing.entity.ProductListing;
 
 import com.revo.backend.notification.entity.Notification;
@@ -16,7 +13,6 @@ import com.revo.backend.order.repository.OrderRepository;
 
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.payment.service.OrderPaymentEmailService;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 
 import org.springframework.stereotype.Service;
 
@@ -29,30 +25,23 @@ import java.util.List;
 public class ListingTransactionEffectService {
 
     private final OrderRepository orderRepository;
-    private final PurchaseRequestRepository requestRepository;
-    private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final PaymentTransactionRepository txRepository;
     private final OrderPaymentEmailService orderPaymentEmailService;
 
     public ListingTransactionEffectService(
             OrderRepository orderRepository,
-            PurchaseRequestRepository requestRepository,
-            UserRepository userRepository,
             NotificationRepository notificationRepository,
             PaymentTransactionRepository txRepository,
             OrderPaymentEmailService orderPaymentEmailService
     ) {
         this.orderRepository = orderRepository;
-        this.requestRepository = requestRepository;
-        this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
         this.txRepository = txRepository;
         this.orderPaymentEmailService = orderPaymentEmailService;
     }
 
     public record Effects(
-            int endedRequests,
             boolean canceledOrder,
             boolean returnShippingPending
     ) {}
@@ -69,51 +58,12 @@ public class ListingTransactionEffectService {
         String isoAt =
                 now.atOffset(ZoneOffset.UTC).toString();
 
-        // 1. Chốt các yêu cầu PENDING đã quá hạn về EXPIRED trước, sau đó kết thúc phần còn hiệu lực.
-        requestRepository.expirePendingForListing(listingId, now);
-
-        List<Object[]> pending =
-                requestRepository.findPendingForModeration(
-                        listingId
-                );
-
-        int ended = requestRepository.endPendingForModeration(
-                listingId
-        );
-
-        if (ended != pending.size()) {
-            throw new IllegalStateException(
-                    "Pending request count mismatch"
-            );
-        }
-
         List<Notification> notifications = new ArrayList<>();
-
-        for (Object[] row : pending) {
-            Long requestId =
-                    ((Number) row[0]).longValue();
-
-            Long buyerId =
-                    ((Number) row[1]).longValue();
-
-            User buyer = userRepository.getReferenceById(
-                    buyerId
-            );
-
-            notifications.add(
-                    Notification.purchaseRequestUpdated(
-                            buyer,
-                            requestId,
-                            "Yêu cầu mua đã kết thúc do bài đăng "
-                                    + "không còn đủ điều kiện giao dịch."
-                    )
-            );
-        }
 
         boolean canceled = false;
         boolean returnPending = false;
 
-        // 2. Xử lý đơn liên quan, nếu có.
+        // Xử lý đơn liên quan, nếu có.
         if (order != null) {
 
             if (!order.getListing().getId()
@@ -262,7 +212,6 @@ public class ListingTransactionEffectService {
         notificationRepository.saveAll(notifications);
 
         return new Effects(
-                ended,
                 canceled,
                 returnPending
         );

@@ -105,7 +105,7 @@ public class SecurityConfig {
                                 HttpMethod.GET,
                                 "/api/v1/users/me/listings",
                                 "/api/v1/users/me/statistics"
-                        ).authenticated()
+                        ).hasRole("USER")
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/categories",
@@ -131,7 +131,9 @@ public class SecurityConfig {
                         )
                         .requestMatchers("/api/v1/admin/**")
                         .hasRole("ADMIN")
-                        // Chat C2C chỉ dành cho tài khoản USER, chặn ADMIN ở tầng Security
+                        .requestMatchers("/api/v1/shipper/**")
+                        .hasRole("SHIPPER")
+                        // Chat C2C chỉ dành cho tài khoản USER, chặn ADMIN và SHIPPER ở tầng Security
                         .requestMatchers("/ws/chat", "/api/v1/conversations/**", "/api/v1/messages")
                         .hasRole("USER")
                         .anyRequest().authenticated()

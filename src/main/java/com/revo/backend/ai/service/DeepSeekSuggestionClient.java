@@ -56,7 +56,6 @@ public class DeepSeekSuggestionClient {
             String includedAccessories,
             Boolean hasDefects,
             String knownDefects,
-            Boolean allowNegotiation,
             boolean invalidCategoryId,
             boolean invalidListedPrice,
             boolean invalidItemCondition,
@@ -66,8 +65,7 @@ public class DeepSeekSuggestionClient {
             boolean invalidWarrantyUntil,
             boolean invalidIncludedAccessories,
             boolean invalidHasDefects,
-            boolean invalidKnownDefects,
-            boolean invalidAllowNegotiation
+            boolean invalidKnownDefects
     ) {
         public RawSuggestion(
                 String title,
@@ -80,8 +78,7 @@ public class DeepSeekSuggestionClient {
                 String warrantyUntil,
                 String includedAccessories,
                 Boolean hasDefects,
-                String knownDefects,
-                Boolean allowNegotiation
+                String knownDefects
         ) {
             this(
                     title,
@@ -95,8 +92,6 @@ public class DeepSeekSuggestionClient {
                     includedAccessories,
                     hasDefects,
                     knownDefects,
-                    allowNegotiation,
-                    false,
                     false,
                     false,
                     false,
@@ -274,7 +269,6 @@ public class DeepSeekSuggestionClient {
         properties.put("includedAccessories", Map.of("type", List.of("string", "null")));
         properties.put("hasDefects", Map.of("type", List.of("boolean", "null")));
         properties.put("knownDefects", Map.of("type", List.of("string", "null")));
-        properties.put("allowNegotiation", Map.of("type", List.of("boolean", "null")));
 
         Map<String, Object> schema = Map.of(
                 "type", "object",
@@ -290,8 +284,7 @@ public class DeepSeekSuggestionClient {
                         "warrantyUntil",
                         "includedAccessories",
                         "hasDefects",
-                        "knownDefects",
-                        "allowNegotiation"
+                        "knownDefects"
                 ),
                 "additionalProperties", false
         );
@@ -303,7 +296,7 @@ public class DeepSeekSuggestionClient {
                     Bạn là trợ lý AI hỗ trợ đăng bán sản phẩm cá nhân trong ứng dụng Revo.
 
                     NHIỆM VỤ:
-                    Phân tích mô tả và hình ảnh người dùng cung cấp để gợi ý điền 12 trường bài đăng.
+                    Phân tích mô tả và hình ảnh người dùng cung cấp để gợi ý điền 11 trường bài đăng.
 
                     1. title (bắt buộc, chuỗi ≤ 100 ký tự):
                     - Tiếng Việt tự nhiên, ngắn gọn; ưu tiên loại sản phẩm, thương hiệu, model và đặc điểm có căn cứ.
@@ -338,9 +331,6 @@ public class DeepSeekSuggestionClient {
                     - Trả hasDefects = true kèm mô tả lỗi ngắn gọn trong knownDefects khi mô tả có nêu lỗi/trầy xước/hư hại hoặc thấy lỗi cực rõ trên ảnh.
                     - Chỉ trả hasDefects = false (và knownDefects = null) khi mô tả khẳng định rõ không lỗi.
                     - Không đề cập thì cả hai trả null.
-
-                    10. allowNegotiation (boolean | null):
-                    - Trả true nếu mô tả nói có fix/thương lượng; false nếu nói giá chốt/không mặc cả/no fix; không nhắc thì trả null.
 
                     QUY TẮC BẮT BUỘC:
                     - Ưu tiên thông tin người dùng nêu rõ; không bịa đặt hoặc tự suy diễn khi thiếu căn cứ.
@@ -461,7 +451,6 @@ public class DeepSeekSuggestionClient {
                 ParsedString includedAccessories = extractOptionalString(result, "includedAccessories");
                 ParsedBoolean hasDefects = extractOptionalBoolean(result, "hasDefects");
                 ParsedString knownDefects = extractOptionalString(result, "knownDefects");
-                ParsedBoolean allowNegotiation = extractOptionalBoolean(result, "allowNegotiation");
 
                 return new RawSuggestion(
                         titleNode.stringValue(),
@@ -475,7 +464,6 @@ public class DeepSeekSuggestionClient {
                         includedAccessories.value(),
                         hasDefects.value(),
                         knownDefects.value(),
-                        allowNegotiation.value(),
                         invalidCategoryId,
                         invalidListedPrice,
                         itemCondition.invalid(),
@@ -485,8 +473,7 @@ public class DeepSeekSuggestionClient {
                         warrantyUntil.invalid(),
                         includedAccessories.invalid(),
                         hasDefects.invalid(),
-                        knownDefects.invalid(),
-                        allowNegotiation.invalid()
+                        knownDefects.invalid()
                 );
             }
         }

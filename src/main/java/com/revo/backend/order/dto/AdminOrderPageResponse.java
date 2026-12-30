@@ -21,6 +21,7 @@ public record AdminOrderPageResponse(
             Long id,
             Long buyerId,
             Long sellerId,
+            Long shipperId,
             OrderStatus status,
             CodStatus codStatus,
             PaymentMethod paymentMethod,

@@ -15,11 +15,7 @@ import com.revo.backend.listing.repository.*;
 import com.revo.backend.location.entity.ServiceWard;
 import com.revo.backend.location.service.LocationService;
 import com.revo.backend.media.service.MediaService;
-import com.revo.backend.notification.entity.Notification;
-import com.revo.backend.notification.repository.NotificationRepository;
 import com.revo.backend.order.repository.OrderRepository;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 import jakarta.persistence.EntityManager;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
@@ -58,8 +54,6 @@ public class ListingService {
     private final MediaService mediaService;
     private final EntityManager entityManager;
 
-    private final PurchaseRequestRepository purchaseRequestRepository;
-    private final NotificationRepository notificationRepository;
     private final LocationService locationService;
     private final ContactLeakFilter contactLeakFilter;
     private final OrderRepository orderRepository;
@@ -71,8 +65,6 @@ public class ListingService {
             CategoryRepository categoryRepository,
             MediaService mediaService,
             EntityManager entityManager,
-            PurchaseRequestRepository purchaseRequestRepository,
-            NotificationRepository notificationRepository,
             LocationService locationService,
             ContactLeakFilter contactLeakFilter,
             OrderRepository orderRepository
@@ -83,8 +75,6 @@ public class ListingService {
         this.categoryRepository = categoryRepository;
         this.mediaService = mediaService;
         this.entityManager = entityManager;
-        this.purchaseRequestRepository = purchaseRequestRepository;
-        this.notificationRepository = notificationRepository;
         this.locationService = locationService;
         this.contactLeakFilter = contactLeakFilter;
         this.orderRepository = orderRepository;
@@ -194,7 +184,6 @@ public class ListingService {
                 listing.getItemCondition(),
                 listing.getConditionGrade(),
                 listing.getBrand(),
-                listing.isAllowNegotiation(),
                 new ListingSearchResponse.CategoryCard(
                         listing.getCategory().getId(),
                         listing.getCategory().getName()
@@ -391,22 +380,6 @@ public class ListingService {
                         sellerCounts.buyerFaultCanceledCount()
                 ).seller();
 
-        // 8c. Kiểm tra người xem hiện tại có yêu cầu mua PENDING còn hạn trên bài này không.
-        Long myPendingPurchaseRequestId = null;
-        if (!isOwner
-                && viewerId != null
-                && listing.getStatus() == ListingStatus.AVAILABLE) {
-            List<Long> pendingIds = purchaseRequestRepository.findActivePendingIdsForBuyer(
-                    listingId,
-                    viewerId,
-                    PurchaseRequestStatus.PENDING,
-                    LocalDateTime.now(ZoneOffset.UTC)
-            );
-            if (!pendingIds.isEmpty()) {
-                myPendingPurchaseRequestId = pendingIds.get(0);
-            }
-        }
-
         // 9. Chuyển Entity sang DTO.
         return new ListingDetailResponse(
                 listing.getId(),
@@ -440,7 +413,6 @@ public class ListingService {
                 listing.getIncludedAccessories(),
                 listing.isHasDefects(),
                 listing.getKnownDefects(),
-                listing.isAllowNegotiation(),
                 listing.getProvince(),
                 listing.getWard(),
                 (isOwner || isActiveAdmin) ? listing.getPickupAddressLine() : null,
@@ -450,8 +422,6 @@ public class ListingService {
 
                 listing.getCreatedAt().atOffset(ZoneOffset.UTC),
                 listing.getUpdatedAt().atOffset(ZoneOffset.UTC),
-
-                myPendingPurchaseRequestId,
 
                 isOwner ? listing.getHiddenReasonType() : null,
                 isOwner ? listing.isAdminHidden() : null,
@@ -500,9 +470,6 @@ public class ListingService {
     ) {
         return resolveOwnerActions(
                 listing,
-                listingRepository.countPendingRequests(
-                        listing.getId()
-                ) > 0,
                 listingRepository.countActiveOrders(
                         listing.getId()
                 ) > 0
@@ -511,7 +478,6 @@ public class ListingService {
 
     private OwnerActions resolveOwnerActions(
             ProductListing listing,
-            boolean hasPending,
             boolean hasActiveOrder
     ) {
         boolean activeSeller =
@@ -523,7 +489,6 @@ public class ListingService {
         boolean unlocked =
                 activeSeller
                         && !adminHidden
-                        && !hasPending
                         && !hasActiveOrder;
 
 
@@ -567,7 +532,7 @@ public class ListingService {
         boolean canDelete =
                 unlocked && (available || restorableReason);
 
-        // Có thể kết thúc yêu cầu PENDING khi mark-sold.
+        // Chỉ cho phép đánh dấu đã bán khi bài AVAILABLE và chưa có đơn đang xử lý.
         boolean canMarkSold =
                 activeSeller
                         && !adminHidden
@@ -580,8 +545,8 @@ public class ListingService {
             lockReason = "Bài đăng đang bị ADMIN ẩn.";
         } else if (!activeSeller) {
             lockReason = "Tài khoản không đủ quyền thao tác.";
-        } else if (hasPending || hasActiveOrder) {
-            lockReason = "Bài đang có yêu cầu mua hoặc đơn xử lý.";
+        } else if (hasActiveOrder) {
+            lockReason = "Bài đang có đơn hàng đang xử lý.";
         } else if (listing.getStatus() == ListingStatus.SOLD) {
             lockReason = "Bài đã bán không thể chỉnh sửa.";
         } else if ((available || restorableReason) && !listing.getSeller().isEmailVerified()) {
@@ -714,8 +679,6 @@ public class ListingService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        boolean allowNegotiation = request.allowNegotiation() == null || request.allowNegotiation();
-
         contactLeakFilter.validate(title);
         contactLeakFilter.validate(description);
         contactLeakFilter.validate(brand);
@@ -810,7 +773,6 @@ public class ListingService {
                 includedAccessories,
                 hasDefects,
                 knownDefects,
-                allowNegotiation,
                 province,
                 ward,
                 pickupAddressLine
@@ -941,13 +903,8 @@ public class ListingService {
             );
         }
 
-        // 5. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua / đơn đang xử lý.
-        purchaseRequestRepository.expirePendingForListing(
-                listingId,
-                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
-        );
-        if (listingRepository.countPendingRequests(listingId) > 0
-                || listingRepository.countActiveOrders(listingId) > 0) {
+        // 5. Kiểm tra đơn đang xử lý.
+        if (listingRepository.countActiveOrders(listingId) > 0) {
             throw new BusinessException(
                     ErrorCode.LISTING_LOCKED
             );
@@ -1068,10 +1025,6 @@ public class ListingService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
 
-        boolean effectiveAllowNegotiation = patch.has("allowNegotiation")
-                ? patchBoolean(patch, "allowNegotiation")
-                : listing.isAllowNegotiation();
-
         // Lọc rò rỉ liên hệ/địa chỉ cho các trường text chi tiết có mặt trong patch TRƯỚC resolvePatchImages.
         if (brandPatched && effectiveBrand != null) {
             contactLeakFilter.validate(effectiveBrand);
@@ -1154,8 +1107,7 @@ public class ListingService {
                 effectiveWarrantyUntil,
                 effectiveIncludedAccessories,
                 effectiveHasDefects,
-                effectiveKnownDefects,
-                effectiveAllowNegotiation
+                effectiveKnownDefects
         );
 
         // 9. Chỉ thay ảnh nếu client có gửi images.
@@ -1277,7 +1229,6 @@ public class ListingService {
                 "includedAccessories",
                 "hasDefects",
                 "knownDefects",
-                "allowNegotiation",
                 "province",
                 "ward",
                 "pickupAddressLine",
@@ -1692,13 +1643,8 @@ public class ListingService {
             );
         }
 
-        // 9. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua và đơn hàng đang xử lý.
-        purchaseRequestRepository.expirePendingForListing(
-                listingId,
-                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
-        );
-        if (listingRepository.countPendingRequests(listingId) > 0
-                || listingRepository.countActiveOrders(listingId) > 0) {
+        // 9. Kiểm tra đơn hàng đang xử lý.
+        if (listingRepository.countActiveOrders(listingId) > 0) {
 
             throw new BusinessException(
                     ErrorCode.LISTING_LOCKED
@@ -1775,10 +1721,6 @@ public class ListingService {
 
         Map<Long, String> thumbnails = loadCoverThumbnails(ids);
 
-        Set<Long> pendingIds = new HashSet<>(
-                listingRepository.findListingIdsWithPendingRequests(ids)
-        );
-
         Set<Long> activeOrderIds = new HashSet<>(
                 listingRepository.findListingIdsWithActiveOrders(ids)
         );
@@ -1788,7 +1730,6 @@ public class ListingService {
                         .map(listing -> {
                             OwnerActions actions = resolveOwnerActions(
                                     listing,
-                                    pendingIds.contains(listing.getId()),
                                     activeOrderIds.contains(listing.getId())
                             );
 
@@ -1824,7 +1765,6 @@ public class ListingService {
                 card.itemCondition(),
                 card.conditionGrade(),
                 card.brand(),
-                card.allowNegotiation(),
                 card.category(),
                 card.province(),
                 card.ward(),
@@ -1981,22 +1921,13 @@ public class ListingService {
             );
         }
 
-        // 5. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua hoặc đơn đang xử lý.
-        purchaseRequestRepository.expirePendingForListing(
-                listingId,
-                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
-        );
-        boolean hasPendingRequest =
-                listingRepository.countPendingRequests(
-                        listingId
-                ) > 0;
-
+        // 5. Kiểm tra đơn hàng đang xử lý.
         boolean hasActiveOrder =
                 listingRepository.countActiveOrders(
                         listingId
                 ) > 0;
 
-        if (hasPendingRequest || hasActiveOrder) {
+        if (hasActiveOrder) {
             throw new BusinessException(
                     ErrorCode.LISTING_LOCKED
             );
@@ -2133,22 +2064,13 @@ public class ListingService {
             );
         }
 
-        // 9. Chốt yêu cầu đã quá hạn trước, rồi kiểm tra yêu cầu mua hoặc đơn đang xử lý.
-        purchaseRequestRepository.expirePendingForListing(
-                listingId,
-                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS)
-        );
-        boolean hasPendingRequests =
-                listingRepository.countPendingRequests(
-                        listingId
-                ) > 0;
-
+        // 9. Kiểm tra đơn hàng đang xử lý.
         boolean hasActiveOrders =
                 listingRepository.countActiveOrders(
                         listingId
                 ) > 0;
 
-        if (hasPendingRequests || hasActiveOrders) {
+        if (hasActiveOrders) {
             throw new BusinessException(
                     ErrorCode.LISTING_LOCKED
             );
@@ -2256,41 +2178,8 @@ public class ListingService {
             );
         }
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC)
-                .truncatedTo(ChronoUnit.MILLIS);
-
-        // Chốt các yêu cầu đã quá hạn về EXPIRED trước để không gửi thông báo nhầm
-        purchaseRequestRepository.expirePendingForListing(listingId, now);
-
-        List<Object[]> pendingRequests =
-                purchaseRequestRepository.findPendingForModeration(listingId);
-        int endedCount =
-                purchaseRequestRepository.endPendingForModeration(listingId);
-        if (endedCount != pendingRequests.size()) {
-            throw new IllegalStateException(
-                    "Pending purchase request count mismatch for listing: " + listingId
-            );
-        }
-
         listing.markSoldOutsideApp();
         listingRepository.saveAndFlush(listing);
-
-        if (!pendingRequests.isEmpty()) {
-            List<Notification> notifications = new ArrayList<>();
-            for (Object[] row : pendingRequests) {
-                Long requestId = ((Number) row[0]).longValue();
-                Long buyerId = ((Number) row[1]).longValue();
-                User buyer = userRepository.getReferenceById(buyerId);
-                notifications.add(
-                        Notification.purchaseRequestUpdated(
-                                buyer,
-                                requestId,
-                                "Yêu cầu mua đã kết thúc vì người bán đã đánh dấu sản phẩm đã bán."
-                        )
-                );
-            }
-            notificationRepository.saveAll(notifications);
-        }
 
         entityManager.refresh(listing);
         return getDetail(rawListingId, sellerId);

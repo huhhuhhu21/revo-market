@@ -23,7 +23,6 @@ public record AdminListingDetailResponse(
         String includedAccessories,
         boolean hasDefects,
         String knownDefects,
-        boolean allowNegotiation,
         String province,
         String ward,
         String pickupAddressLine,

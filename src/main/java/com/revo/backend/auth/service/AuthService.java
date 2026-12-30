@@ -455,10 +455,16 @@ public class AuthService {
             );
         }
 
-        // 6. Mật khẩu đúng nhưng chưa xác minh OTP.
+        // 6. Mật khẩu đúng nhưng chưa xác minh OTP hoặc tài khoản nội bộ (ADMIN/SHIPPER) bị khóa.
         if (user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.ACCOUNT_NOT_VERIFIED
+            );
+        }
+        if ((user.getRole() == User.Role.SHIPPER || user.getRole() == User.Role.ADMIN)
+                && user.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(
+                    ErrorCode.ACCOUNT_RESTRICTED
             );
         }
 
@@ -510,12 +516,18 @@ public class AuthService {
             );
         }
 
-        // 6. Tài khoản chưa xác minh không được refresh.
+        // 6. Tài khoản chưa xác minh hoặc ADMIN/SHIPPER bị khóa không được refresh.
         User user = session.getUser();
 
         if (user.getStatus() == User.Status.PENDING_VERIFICATION) {
             throw new BusinessException(
                     ErrorCode.REFRESH_TOKEN_INVALID
+            );
+        }
+        if ((user.getRole() == User.Role.SHIPPER || user.getRole() == User.Role.ADMIN)
+                && user.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(
+                    ErrorCode.SESSION_REVOKED
             );
         }
 

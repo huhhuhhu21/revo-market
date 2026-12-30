@@ -11,10 +11,10 @@ import com.revo.backend.listing.entity.WarrantyType;
 import com.revo.backend.listing.service.ListingService;
 import com.revo.backend.media.dto.MediaUploadResponse;
 import com.revo.backend.media.service.MediaService;
+import com.revo.backend.order.dto.CreateOrderRequest;
+import com.revo.backend.order.dto.OrderDetailResponse;
 import com.revo.backend.order.entity.PaymentMethod;
-import com.revo.backend.purchase.dto.CreatePurchaseRequestRequest;
-import com.revo.backend.purchase.dto.PurchaseRequestResponse;
-import com.revo.backend.purchase.service.PurchaseRequestService;
+import com.revo.backend.order.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -57,7 +57,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.sms.provider=mailpit")
 class Wave3PhoneOtpIntegrationTest {
 
     private static final Pattern OTP_EXTRACT_PATTERN = Pattern.compile("la: (\\d{6})");
@@ -69,7 +69,7 @@ class Wave3PhoneOtpIntegrationTest {
     private ListingService listingService;
 
     @Autowired
-    private PurchaseRequestService purchaseRequestService;
+    private OrderService orderService;
 
     @Autowired
     private MediaService mediaService;
@@ -163,7 +163,6 @@ class Wave3PhoneOtpIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -172,18 +171,17 @@ class Wave3PhoneOtpIntegrationTest {
         assertEquals(ErrorCode.CONTACT_PHONE_REQUIRED, b07Before.getErrorCode());
         assertEquals(HttpStatus.FORBIDDEN, b07Before.getErrorCode().getHttpStatus());
 
-        BusinessException c01Before = assertThrows(BusinessException.class, () -> purchaseRequestService.create(
+        BusinessException c01Before = assertThrows(BusinessException.class, () -> orderService.createOrder(
                 userId,
-                new CreatePurchaseRequestRequest(
+                new CreateOrderRequest(
                         sellerListingId,
-                        950_000L,
                         PaymentMethod.COD,
-                        null,
                         "Người Nhận",
                         "0912345678",
                         "100 Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        null
                 )
         ));
         assertEquals(ErrorCode.CONTACT_PHONE_REQUIRED, c01Before.getErrorCode());
@@ -199,24 +197,23 @@ class Wave3PhoneOtpIntegrationTest {
 
         String otp = captureLastOtpAndAssertMailpitAddress(targetPhone);
 
-        // Trước khi gọi A13: users.phone vẫn chưa đổi và phone_verified = 0; B07/C01 vẫn bị 403
+        // Trước khi gọi A13: users.phone vẫn chưa đổi và phone_verified = 0; B07/đặt mua vẫn bị 403
         String phoneInDbBefore = jdbc.queryForObject("SELECT phone FROM users WHERE id = ?", String.class, userId);
         Integer phoneVerifiedBefore = jdbc.queryForObject("SELECT phone_verified FROM users WHERE id = ?", Integer.class, userId);
         assertNull(phoneInDbBefore);
         assertEquals(0, phoneVerifiedBefore);
 
-        assertThrows(BusinessException.class, () -> purchaseRequestService.create(
+        assertThrows(BusinessException.class, () -> orderService.createOrder(
                 userId,
-                new CreatePurchaseRequestRequest(
+                new CreateOrderRequest(
                         sellerListingId,
-                        950_000L,
                         PaymentMethod.COD,
-                        null,
                         "Người Nhận",
                         "0912345678",
                         "100 Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        null
                 )
         ));
 
@@ -228,7 +225,7 @@ class Wave3PhoneOtpIntegrationTest {
         assertEquals(targetPhone, verifiedProfile.phone());
         assertTrue(verifiedProfile.phoneVerified());
 
-        // 5. Sau khi verify: B07, C01 và đăng nhập bằng SĐT đều thành công
+        // 5. Sau khi verify: B07, đặt mua trực tiếp và đăng nhập bằng SĐT đều thành công
         ListingDetailResponse createdListing = listingService.create(
                 userId,
                 new CreateListingRequest(
@@ -244,7 +241,6 @@ class Wave3PhoneOtpIntegrationTest {
                         null,
                         false,
                         null,
-                        true,
                         "Thành phố Hồ Chí Minh",
                         "Phường Bến Thành",
                         List.of(new CreateListingRequest.ImageInput(uploaded.uploadToken(), 1))
@@ -252,21 +248,20 @@ class Wave3PhoneOtpIntegrationTest {
         );
         assertNotNull(createdListing.id());
 
-        PurchaseRequestResponse createdRequest = purchaseRequestService.create(
+        OrderDetailResponse createdOrder = orderService.createOrder(
                 userId,
-                new CreatePurchaseRequestRequest(
+                new CreateOrderRequest(
                         sellerListingId,
-                        950_000L,
                         PaymentMethod.COD,
-                        null,
                         "Người Nhận",
                         "0912345678",
                         "100 Lê Lợi",
                         "Thành phố Hồ Chí Minh",
-                        "Phường Bến Thành"
+                        "Phường Bến Thành",
+                        null
                 )
         );
-        assertNotNull(createdRequest.id());
+        assertNotNull(createdOrder.id());
 
         AuthSessionResponse session = authService.login(new LoginRequest(targetPhone, rawPassword));
         assertNotNull(session.accessToken());

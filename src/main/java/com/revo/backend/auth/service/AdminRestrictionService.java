@@ -27,9 +27,6 @@ import com.revo.backend.order.repository.OrderRepository;
 
 import com.revo.backend.payment.repository.PaymentTransactionRepository;
 import com.revo.backend.payment.service.OrderPaymentEmailService;
-import com.revo.backend.purchase.entity.PurchaseRequest;
-import com.revo.backend.purchase.entity.PurchaseRequestStatus;
-import com.revo.backend.purchase.repository.PurchaseRequestRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -51,7 +48,6 @@ public class AdminRestrictionService {
 
     private final UserRepository userRepository;
     private final AccountRestrictionRepository restrictionRepository;
-    private final PurchaseRequestRepository requestRepository;
     private final OrderRepository orderRepository;
     private final ListingRepository listingRepository;
     private final NotificationRepository notificationRepository;
@@ -61,7 +57,6 @@ public class AdminRestrictionService {
     public AdminRestrictionService(
             UserRepository userRepository,
             AccountRestrictionRepository restrictionRepository,
-            PurchaseRequestRepository requestRepository,
             OrderRepository orderRepository,
             ListingRepository listingRepository,
             NotificationRepository notificationRepository,
@@ -70,7 +65,6 @@ public class AdminRestrictionService {
     ) {
         this.userRepository = userRepository;
         this.restrictionRepository = restrictionRepository;
-        this.requestRepository = requestRepository;
         this.orderRepository = orderRepository;
         this.listingRepository = listingRepository;
         this.notificationRepository = notificationRepository;
@@ -271,54 +265,6 @@ public class AdminRestrictionService {
                     );
                 }
             }
-        }
-
-        // 2. Sau khi xử lý đơn hàng mới chấm dứt toàn bộ yêu cầu mua PENDING (khóa Listing -> PurchaseRequest)
-        List<Object[]> pendingRows =
-                requestRepository.findPendingAffectedByRestriction(targetId);
-        for (Object[] row : pendingRows) {
-            Long requestId = ((Number) row[0]).longValue();
-            Long listingId = ((Number) row[1]).longValue();
-
-            ProductListing listing = listingRepository
-                    .findByIdForUpdate(listingId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Listing not found: " + listingId
-                    ));
-            PurchaseRequest purchaseRequest = requestRepository
-                    .findByIdForUpdate(requestId)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Request not found: " + requestId
-                    ));
-
-            if (!listing.getId().equals(purchaseRequest.getListing().getId())) {
-                throw new IllegalStateException("Purchase request/listing mismatch");
-            }
-            if (purchaseRequest.getStatus() != PurchaseRequestStatus.PENDING) {
-                continue;
-            }
-            boolean related = targetId.equals(purchaseRequest.getBuyer().getId())
-                    || targetId.equals(listing.getSeller().getId());
-            if (!related) {
-                continue;
-            }
-
-            if (now.isAfter(purchaseRequest.getExpiresAt())) {
-                // Yêu cầu đã quá hạn trước thời điểm hạn chế: chốt EXPIRED thay vì ENDED và không gửi thông báo nhầm
-                purchaseRequest.expire();
-                requestRepository.saveAndFlush(purchaseRequest);
-                continue;
-            }
-
-            purchaseRequest.withdraw();
-            requestRepository.saveAndFlush(purchaseRequest);
-
-            notifications.add(
-                    Notification.requestEndedByRestriction(purchaseRequest.getBuyer(), requestId)
-            );
-            notifications.add(
-                    Notification.requestEndedByRestriction(listing.getSeller(), requestId)
-            );
         }
 
         notificationRepository.saveAll(notifications);

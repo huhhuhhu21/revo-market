@@ -34,16 +34,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class AdminPickupFailedIntegrationTest {
 
     @Autowired
-    private AdminPickupService adminPickupService;
+    private ShipperPickupService shipperPickupService;
 
     @Autowired
-    private AdminDeliveryService adminDeliveryService;
+    private ShipperDeliveryService shipperDeliveryService;
 
     @Autowired
     private AdminOrderService adminOrderService;
 
     @Autowired
-    private AdminReturnShippingService adminReturnShippingService;
+    private ShipperReturnShippingService shipperReturnShippingService;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -56,16 +56,18 @@ class AdminPickupFailedIntegrationTest {
         TestFixture f = createFixture("COD", "NOT_COLLECTED", false);
 
         OffsetDateTime actualAt = f.baseTime.plusMinutes(20).atOffset(ZoneOffset.UTC);
-        AdminPickupResponse response = adminPickupService.markPickupFailed(
-                f.adminId,
+        AdminPickupResponse response = shipperPickupService.markPickupFailed(
+                f.shipperId,
                 String.valueOf(f.orderId),
                 new AdminPickupFailedRequest(actualAt, "Người bán hẹn nhưng không bàn giao hàng")
         );
 
         assertEquals(OrderStatus.CANCELED, response.status());
         assertEquals(CodStatus.NO_COLLECTION, response.codStatus());
+        assertEquals(f.shipperId, response.shipperId());
         assertEquals(2, response.shippingTimeline().size());
         assertEquals("PICKUP_FAILED", response.shippingTimeline().get(0).eventType());
+        assertEquals("SHIPPER", response.shippingTimeline().get(0).actorType());
         assertEquals("ORDER_CANCELED", response.shippingTimeline().get(1).eventType());
 
         String listingStatus = jdbc.queryForObject(
@@ -93,8 +95,8 @@ class AdminPickupFailedIntegrationTest {
         assertEquals(2, notifCount);
 
         // Idempotent retry
-        AdminPickupResponse retry = adminPickupService.markPickupFailed(
-                f.adminId,
+        AdminPickupResponse retry = shipperPickupService.markPickupFailed(
+                f.shipperId,
                 String.valueOf(f.orderId),
                 new AdminPickupFailedRequest(actualAt, "Người bán hẹn nhưng không bàn giao hàng")
         );
@@ -107,8 +109,8 @@ class AdminPickupFailedIntegrationTest {
         TestFixture f = createFixture("ONLINE", "HELD", true);
 
         OffsetDateTime actualAt = f.baseTime.plusMinutes(30).atOffset(ZoneOffset.UTC);
-        AdminPickupResponse response = adminPickupService.markPickupFailed(
-                f.adminId,
+        AdminPickupResponse response = shipperPickupService.markPickupFailed(
+                f.shipperId,
                 String.valueOf(f.orderId),
                 new AdminPickupFailedRequest(actualAt, "Không liên lạc được với người bán")
         );
@@ -133,7 +135,7 @@ class AdminPickupFailedIntegrationTest {
         TestFixture f = createFixture("COD", "NOT_COLLECTED", false);
 
         OffsetDateTime pickedAt = f.baseTime.plusMinutes(10).atOffset(ZoneOffset.UTC);
-        adminPickupService.pickupOrder(f.adminId, String.valueOf(f.orderId), new AdminPickupRequest(pickedAt, null));
+        shipperPickupService.pickupOrder(f.shipperId, String.valueOf(f.orderId), new AdminPickupRequest(pickedAt, null));
 
         // Trước khi giao thất bại: không nằm trong CANCEL_PENDING
         AdminOrderPageResponse beforeFail = adminOrderService.getAdminOrders(
@@ -143,8 +145,8 @@ class AdminPickupFailedIntegrationTest {
 
         // Sau khi báo giao thất bại: xuất hiện trong CANCEL_PENDING với hasCancellationPending = true
         OffsetDateTime failedAt = f.baseTime.plusMinutes(25).atOffset(ZoneOffset.UTC);
-        adminDeliveryService.markDeliveryFailed(
-                f.adminId,
+        shipperDeliveryService.markDeliveryFailed(
+                f.shipperId,
                 String.valueOf(f.orderId),
                 new AdminDeliveryFailedRequest(failedAt, "Khách không nghe máy 3 lần")
         );
@@ -154,12 +156,13 @@ class AdminPickupFailedIntegrationTest {
         );
         assertEquals(1, duringReturn.totalElements());
         assertEquals(f.orderId, duringReturn.items().get(0).id());
+        assertEquals(f.shipperId, duringReturn.items().get(0).shipperId());
         assertTrue(duringReturn.items().get(0).hasCancellationPending());
 
         // Sau khi xác nhận chuyển hoàn: rời khỏi CANCEL_PENDING
         OffsetDateTime returnedAt = f.baseTime.plusMinutes(40).atOffset(ZoneOffset.UTC);
-        adminReturnShippingService.complete(
-                f.adminId,
+        shipperReturnShippingService.complete(
+                f.shipperId,
                 String.valueOf(f.orderId),
                 new AdminReturnShippingRequest(returnedAt, "Đã trả hàng cho người bán")
         );
@@ -173,6 +176,7 @@ class AdminPickupFailedIntegrationTest {
     private TestFixture createFixture(String paymentMethod, String codStatus, boolean paidOnline) {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         Long adminId = insertUser("ADMIN", "Admin " + tag, "admin_" + tag + "@test.local");
+        Long shipperId = insertUser("SHIPPER", "Shipper " + tag, "shipper_" + tag + "@test.local");
         Long sellerId = insertUser("USER", "Seller " + tag, "seller_" + tag + "@test.local");
         Long buyerId = insertUser("USER", "Buyer " + tag, "buyer_" + tag + "@test.local");
         Long categoryId = insertCategory("Cat " + tag);
@@ -180,10 +184,9 @@ class AdminPickupFailedIntegrationTest {
 
         LocalDateTime createdAt = LocalDateTime.now(ZoneOffset.UTC).minusHours(2).truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime codCollectedAt = paidOnline ? createdAt.plusMinutes(5) : null;
-        Long requestId = insertPurchaseRequest(listingId, buyerId, paymentMethod, createdAt);
-        Long orderId = insertOrder(requestId, listingId, buyerId, sellerId, paymentMethod, codStatus, createdAt, codCollectedAt);
+        Long orderId = insertOrder(listingId, buyerId, sellerId, paymentMethod, codStatus, createdAt, codCollectedAt);
 
-        return new TestFixture(adminId, sellerId, buyerId, listingId, orderId, paidOnline ? codCollectedAt : createdAt);
+        return new TestFixture(adminId, shipperId, sellerId, buyerId, listingId, orderId, paidOnline ? codCollectedAt : createdAt);
     }
 
     private Long insertUser(String role, String fullName, String email) {
@@ -231,27 +234,7 @@ class AdminPickupFailedIntegrationTest {
         return kh.getKey().longValue();
     }
 
-    private Long insertPurchaseRequest(Long listingId, Long buyerId, String paymentMethod, LocalDateTime createdAt) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Buyer Test', '0901234567', '123 Test', 'Thành phố Hồ Chí Minh', 'Phường Bình Thạnh', 'ACCEPTED', ?, ?, ?)",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setTimestamp(3, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(4, Timestamp.valueOf(createdAt.plusHours(48)));
-            ps.setString(5, paymentMethod);
-            return ps;
-        }, kh);
-        return kh.getKey().longValue();
-    }
-
     private Long insertOrder(
-            Long requestId,
             Long listingId,
             Long buyerId,
             Long sellerId,
@@ -263,27 +246,26 @@ class AdminPickupFailedIntegrationTest {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, cod_collected_at, shipping_history, " +
                             "created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
                             "'123 Test', '0901234567', 'PENDING_PICKUP', ?, 1025000, ?, JSON_ARRAY(), ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS
             );
-            ps.setLong(1, requestId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setString(5, codStatus);
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setString(4, codStatus);
             if (codCollectedAt != null) {
-                ps.setTimestamp(6, Timestamp.valueOf(codCollectedAt));
+                ps.setTimestamp(5, Timestamp.valueOf(codCollectedAt));
             } else {
-                ps.setNull(6, java.sql.Types.TIMESTAMP);
+                ps.setNull(5, java.sql.Types.TIMESTAMP);
             }
+            ps.setTimestamp(6, Timestamp.valueOf(createdAt));
             ps.setTimestamp(7, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(8, Timestamp.valueOf(createdAt));
-            ps.setString(9, paymentMethod);
+            ps.setString(8, paymentMethod);
             return ps;
         }, kh);
         return kh.getKey().longValue();
@@ -291,6 +273,7 @@ class AdminPickupFailedIntegrationTest {
 
     private record TestFixture(
             Long adminId,
+            Long shipperId,
             Long sellerId,
             Long buyerId,
             Long listingId,

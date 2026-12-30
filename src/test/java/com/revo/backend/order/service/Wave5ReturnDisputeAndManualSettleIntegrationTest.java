@@ -325,6 +325,7 @@ class Wave5ReturnDisputeAndManualSettleIntegrationTest {
     void restrictedSellerAgreeAllowsD10HandoverD11ReceiptAndHandoverExpirationWithoutProcessedAt() {
         String tag = randomTag();
         Long adminId = insertUser("ADMIN", "ACTIVE", 1, "Admin " + tag, "admin_" + tag + "@test.local");
+        Long shipperId = insertUser("SHIPPER", "ACTIVE", 1, "Shipper " + tag, "shipper_" + tag + "@test.local");
         Long restrictedSellerId = insertUser("USER", "RESTRICTED", 1, "Seller " + tag, "seller_" + tag + "@test.local");
         Long buyerId = insertUser("USER", "ACTIVE", 1, "Buyer " + tag, "buyer_" + tag + "@test.local");
         Long categoryId = insertCategory("Cat " + tag);
@@ -399,19 +400,20 @@ class Wave5ReturnDisputeAndManualSettleIntegrationTest {
         );
         assertEquals(ErrorCode.RETURN_NOT_PENDING, adminApproveAfterAgree.getErrorCode());
 
-        // D10 handover thành công dù processedAt == null (dùng getApprovalTime() = sellerRespondedAt).
+        // D10 handover bởi SHIPPER thành công dù processedAt == null (dùng getApprovalTime() = sellerRespondedAt).
         OffsetDateTime handoverAt = agreed.sellerRespondedAt();
         ReturnRequestResponse handedOver = returnRequestService.recordReturnHandover(
-                adminId,
+                shipperId,
                 String.valueOf(returnIdA),
                 new AdminReturnHandoverRequest(handoverAt, "Đã nhận hàng trả từ người mua")
         );
         assertEquals(ReturnStatus.RETURNING, handedOver.status());
+        assertEquals(shipperId, handedOver.returnShipperId());
         assertEquals(handoverAt, handedOver.handedOverAt());
 
-        // D11 receipt hoàn tất trả hàng và hoàn COD.
+        // D11 receipt bởi chính SHIPPER đó hoàn tất trả hàng và hoàn COD.
         AdminReturnReceiptResponse receipt = returnRequestService.recordReturnReceipt(
-                adminId,
+                shipperId,
                 String.valueOf(returnIdA),
                 new AdminReturnReceiptRequest(handoverAt, "Người bán đã nhận lại hàng")
         );
@@ -940,25 +942,11 @@ class Wave5ReturnDisputeAndManualSettleIntegrationTest {
     }
 
     private Long insertPurchaseRequest(Long listingId, Long buyerId, LocalDateTime createdAt) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO purchase_requests (listing_id, buyer_id, offered_price, shipping_fee, recipient_name, recipient_phone, " +
-                            "delivery_address_line, delivery_province, delivery_ward, status, created_at, expires_at, payment_method) " +
-                            "VALUES (?, ?, 1000000, 25000, 'Buyer Test', '0912345678', '123 Lê Lợi', 'Thành phố Hồ Chí Minh', 'Phường Bình Thạnh', 'ACCEPTED', ?, ?, 'COD')",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setLong(1, listingId);
-            ps.setLong(2, buyerId);
-            ps.setTimestamp(3, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(4, Timestamp.valueOf(createdAt.plusHours(48)));
-            return ps;
-        }, kh);
-        return kh.getKey().longValue();
+        return 0L;
     }
 
     private Long insertOrder(
-            Long requestId,
+            Long ignoredRequestId,
             Long listingId,
             Long buyerId,
             Long sellerId,
@@ -973,31 +961,30 @@ class Wave5ReturnDisputeAndManualSettleIntegrationTest {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO orders (purchase_request_id, listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
+                    "INSERT INTO orders (listing_id, buyer_id, seller_id, transaction_price, shipping_fee, " +
                             "platform_fee_rate, platform_fee_amount, seller_payout_amount, recipient_name, delivery_ward, delivery_province, " +
                             "delivery_address_line, recipient_phone, status, cod_status, cod_amount, picked_up_at, delivered_at, " +
                             "delivered_recorded_at, completed_at, cod_collected_at, shipping_history, created_at, updated_at, payment_method) " +
-                            "VALUES (?, ?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
+                            "VALUES (?, ?, ?, 1000000, 25000, 5.00, 50000, 950000, 'Buyer Test', 'Phường Bình Thạnh', 'Thành phố Hồ Chí Minh', " +
                             "'123 Lê Lợi', '0912345678', ?, ?, 1025000, ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?, 'COD')",
                     Statement.RETURN_GENERATED_KEYS
             );
-            ps.setLong(1, requestId);
-            ps.setLong(2, listingId);
-            ps.setLong(3, buyerId);
-            ps.setLong(4, sellerId);
-            ps.setString(5, status);
-            ps.setString(6, codStatus);
-            ps.setTimestamp(7, Timestamp.valueOf(pickedUpAt));
-            ps.setTimestamp(8, Timestamp.valueOf(deliveredAt));
-            ps.setTimestamp(9, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setLong(1, listingId);
+            ps.setLong(2, buyerId);
+            ps.setLong(3, sellerId);
+            ps.setString(4, status);
+            ps.setString(5, codStatus);
+            ps.setTimestamp(6, Timestamp.valueOf(pickedUpAt));
+            ps.setTimestamp(7, Timestamp.valueOf(deliveredAt));
+            ps.setTimestamp(8, Timestamp.valueOf(deliveredRecordedAt));
             if (completedAt != null) {
-                ps.setTimestamp(10, Timestamp.valueOf(completedAt));
+                ps.setTimestamp(9, Timestamp.valueOf(completedAt));
             } else {
-                ps.setNull(10, java.sql.Types.TIMESTAMP);
+                ps.setNull(9, java.sql.Types.TIMESTAMP);
             }
-            ps.setTimestamp(11, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setTimestamp(10, Timestamp.valueOf(deliveredRecordedAt));
+            ps.setTimestamp(11, Timestamp.valueOf(createdAt));
             ps.setTimestamp(12, Timestamp.valueOf(createdAt));
-            ps.setTimestamp(13, Timestamp.valueOf(createdAt));
             return ps;
         }, kh);
         return kh.getKey().longValue();
