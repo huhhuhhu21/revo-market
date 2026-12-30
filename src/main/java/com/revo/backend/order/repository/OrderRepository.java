@@ -836,6 +836,36 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             @Param("now") LocalDateTime now
     );
 
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+    UPDATE orders
+    SET shipping_history = JSON_ARRAY_APPEND(
+        shipping_history,
+        '$',
+        JSON_OBJECT(
+            'event_type', 'RETURN_HANDOVER_FAILED',
+            'actual_at', :actualAt,
+            'recorded_at', :recordedAt,
+            'actor_type', 'ADMIN',
+            'admin_id', :adminId,
+            'actor_user_id', NULL,
+            'return_request_id', :returnId,
+            'reason', :reason
+        )
+    ),
+    updated_at = :now
+    WHERE id = :orderId
+    """, nativeQuery = true)
+    int appendReturnHandoverFailedEvent(
+            @Param("orderId") Long orderId,
+            @Param("returnId") Long returnId,
+            @Param("adminId") Long adminId,
+            @Param("actualAt") String actualAt,
+            @Param("recordedAt") String recordedAt,
+            @Param("reason") String reason,
+            @Param("now") LocalDateTime now
+    );
+
     @Query(value = """
     SELECT o.id
     FROM orders o

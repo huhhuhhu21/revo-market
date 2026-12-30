@@ -41,6 +41,7 @@ import com.revo.backend.order.dto.ReturnRequestLookupResponse;
 import com.revo.backend.order.entity.ReturnStatus;
 
 import com.revo.backend.order.dto.ApproveReturnRequest;
+import com.revo.backend.order.dto.AdminReturnHandoverFailedRequest;
 import com.revo.backend.order.dto.AdminReturnHandoverRequest;
 import com.revo.backend.order.dto.SellerReturnResponseRequest;
 import com.revo.backend.order.entity.SellerReturnAction;
@@ -1113,6 +1114,109 @@ public class ReturnRequestService {
         notificationRepository.saveAll(List.of(
                 Notification.returnHandoverRecorded(order.getBuyer(), returnId, true),
                 Notification.returnHandoverRecorded(order.getSeller(), returnId, false)
+        ));
+        return toAdminResponse(returnRequest);
+    }
+
+    /** D10b: ADMIN ghi nhận thủ công bàn giao hàng trả thất bại ở bước AWAITING_HANDOVER. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ReturnRequestResponse recordReturnHandoverFailed(
+            Long adminId,
+            String rawReturnId,
+            AdminReturnHandoverFailedRequest request
+    ) {
+        Long returnId = parseReturnId(rawReturnId);
+        if (request == null || request.actualAt() == null || request.reason() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String reason = request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+
+        User admin = userRepository.findById(adminId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+        if (admin.getRole() != User.Role.ADMIN
+                || admin.getStatus() != User.Status.ACTIVE) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+
+        LocalDateTime recordedAt = LocalDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
+        LocalDateTime actualAt = request.actualAt()
+                .withOffsetSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime()
+                .truncatedTo(ChronoUnit.MILLIS);
+        if (actualAt.isAfter(recordedAt)) {
+            throw new BusinessException(ErrorCode.RETURN_HANDOVER_TIME_INVALID);
+        }
+
+        // Khóa Order trước -> ReturnRequest sau để giữ nhất quán toàn hệ thống.
+        Long orderId = returnRepository.findOrderIdByReturnId(returnId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RETURN_REQUEST_NOT_FOUND));
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND));
+        ReturnRequest returnRequest = returnRepository.findByIdForUpdate(returnId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RETURN_REQUEST_NOT_FOUND));
+
+        if (!orderId.equals(returnRequest.getOrder().getId())) {
+            throw new BusinessException(ErrorCode.RETURN_REQUEST_NOT_FOUND);
+        }
+
+        // Idempotency: cùng ADMIN đã báo bàn giao thất bại với cùng lý do.
+        if (returnRequest.getStatus() == ReturnStatus.HANDOVER_EXPIRED) {
+            if (returnRequest.getProcessedBy() != null
+                    && Objects.equals(returnRequest.getProcessedBy().getId(), adminId)
+                    && Objects.equals(returnRequest.getAdminReason(), reason)) {
+                return toAdminResponse(returnRequest);
+            }
+            throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
+        }
+
+        if (returnRequest.getStatus() != ReturnStatus.AWAITING_HANDOVER) {
+            throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
+        }
+
+        LocalDateTime approvedAt = returnRequest.getApprovalTime();
+        LocalDateTime deadline = returnRequest.getReturnDeadline();
+        if (approvedAt == null
+                || deadline == null
+                || !deadline.isAfter(approvedAt)) {
+            throw new BusinessException(ErrorCode.RETURN_NOT_AWAITING_HANDOVER);
+        }
+        if (actualAt.isBefore(approvedAt)) {
+            throw new BusinessException(ErrorCode.RETURN_HANDOVER_TIME_INVALID);
+        }
+
+        if (order.getStatus() != OrderStatus.DELIVERED
+                && order.getStatus() != OrderStatus.COMPLETED) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_ELIGIBLE_FOR_RETURN);
+        }
+        if (order.getCodStatus() != CodStatus.HELD) {
+            throw new BusinessException(ErrorCode.COD_NOT_HELD);
+        }
+
+        returnRequest.failHandover(admin, reason, recordedAt);
+        returnRepository.saveAndFlush(returnRequest);
+
+        int updated = orderRepository.appendReturnHandoverFailedEvent(
+                orderId,
+                returnId,
+                adminId,
+                actualAt.atOffset(ZoneOffset.UTC).toString(),
+                recordedAt.atOffset(ZoneOffset.UTC).toString(),
+                reason,
+                recordedAt
+        );
+        if (updated != 1) {
+            throw new IllegalStateException("Cannot append RETURN_HANDOVER_FAILED event");
+        }
+
+        notificationRepository.saveAll(List.of(
+                Notification.returnHandoverFailed(order.getBuyer(), returnId, true),
+                Notification.returnHandoverFailed(order.getSeller(), returnId, false)
         ));
         return toAdminResponse(returnRequest);
     }

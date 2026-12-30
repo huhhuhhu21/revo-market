@@ -1017,7 +1017,7 @@ public class AuthService {
         otpCodeRepository.saveAndFlush(newOtp);
         entityManager.refresh(newOtp);
 
-        // Chỉ trả thành công khi Mailpit/SMTP tiếp nhận thông điệp giả lập SMS.
+        // Chỉ trả thành công khi cổng SMS đã tiếp nhận yêu cầu gửi mã OTP.
         smsOtpSender.sendPhoneVerification(phone, otp);
 
         return new SendPhoneOtpResponse(

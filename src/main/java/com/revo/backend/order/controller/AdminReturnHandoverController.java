@@ -1,5 +1,6 @@
 package com.revo.backend.order.controller;
 
+import com.revo.backend.order.dto.AdminReturnHandoverFailedRequest;
 import com.revo.backend.order.dto.AdminReturnHandoverRequest;
 import com.revo.backend.order.dto.ReturnRequestResponse;
 import com.revo.backend.order.service.ReturnRequestService;
@@ -27,6 +28,18 @@ public class AdminReturnHandoverController {
     ) {
         Long adminId = Long.parseLong(jwt.getSubject());
         return ResponseEntity.ok(returnRequestService.recordReturnHandover(
+                adminId, returnId, request
+        ));
+    }
+
+    @PostMapping("/{returnId}/handover-failed")
+    public ResponseEntity<ReturnRequestResponse> handoverFailed(
+            @PathVariable String returnId,
+            @Valid @RequestBody AdminReturnHandoverFailedRequest request,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Long adminId = Long.parseLong(jwt.getSubject());
+        return ResponseEntity.ok(returnRequestService.recordReturnHandoverFailed(
                 adminId, returnId, request
         ));
     }

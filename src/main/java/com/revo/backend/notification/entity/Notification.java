@@ -392,6 +392,28 @@ public class Notification {
         return notification;
     }
 
+    public static Notification returnHandoverFailed(
+            User recipient,
+            Long returnId,
+            boolean isBuyer
+    ) {
+        Notification notification = new Notification();
+
+        notification.user = recipient;
+        notification.type = "RETURN_HANDOVER_FAILED";
+
+        notification.content = isBuyer
+                ? "Bàn giao hàng trả không thành công. "
+                + "Yêu cầu trả hàng đã kết thúc và không thể nhận hoàn tiền từ yêu cầu này."
+                : "Người mua bàn giao hàng trả không thành công. "
+                + "Yêu cầu trả hàng đã kết thúc.";
+
+        notification.refType = "RETURN_REQUEST";
+        notification.refId = returnId;
+
+        return notification;
+    }
+
     public static Notification orderAutoCompleted(
             User recipient,
             Long orderId,

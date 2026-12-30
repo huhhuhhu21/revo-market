@@ -66,7 +66,7 @@ public class UserController {
         );
     }
 
-    // A12: Gửi mã OTP xác minh SĐT qua kênh giả lập Mailpit.
+    // A12: Gửi mã OTP xác minh SĐT qua SmsOtpSender (Mailpit hoặc SMS thật theo cấu hình).
     @PostMapping("/me/phone/send-otp")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public SendPhoneOtpResponse sendPhoneOtp(

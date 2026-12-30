@@ -23,13 +23,13 @@ import java.util.regex.Pattern;
 public class ContactLeakFilter {
 
     static final String MSG_PHONE_OR_ACCOUNT =
-            "Không được gửi số điện thoại hoặc số tài khoản. Nếu muốn nhắc đến giá tiền, vui lòng viết dạng chữ (ví dụ: 1 triệu 2 hoặc 1tr2).";
+            "Khoog duoc gui dung noi dung khong dung yeu cau";
     static final String MSG_EMAIL_OR_LINK =
-            "Vui lòng không chia sẻ email hoặc liên kết ngoài ứng dụng để đảm bảo an toàn giao dịch trên Revo.";
+            "Khoog duoc gui dung noi dung khong dung yeu cau";
     static final String MSG_EXTERNAL_PLATFORM =
-            "Vui lòng không trao đổi nền tảng liên hệ hoặc phương thức thanh toán ngoài ứng dụng Revo.";
+            "Khoog duoc gui dung noi dung khong dung yeu cau";
     static final String MSG_DETAILED_ADDRESS =
-            "Không được chia sẻ địa chỉ vật lý chi tiết (số nhà, hẻm, căn hộ, tọa độ) ngoài hệ thống để đảm bảo an toàn giao dịch.";
+            "Khoog duoc gui dung noi dung khong dung yeu cau.";
 
     private static final Pattern ZERO_WIDTH_PATTERN =
             Pattern.compile("[\\u200B-\\u200D\\uFEFF\\u00AD]");

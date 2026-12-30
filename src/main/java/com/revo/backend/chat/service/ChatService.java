@@ -329,7 +329,7 @@ public class ChatService {
 
         // Tự động che (***) thông tin liên hệ/địa chỉ chi tiết trong chat thay vì chặn gửi.
         if (textContent != null) {
-            textContent = contactLeakFilter.mask(textContent);
+            contactLeakFilter.validate(textContent);
         }
 
         // 2. KIỂM TRA IDEMPOTENCY TRƯỚC (kể cả khi user mới bị hạn chế hoặc token ảnh đã promote)

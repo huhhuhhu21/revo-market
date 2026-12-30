@@ -5,6 +5,7 @@ import com.revo.backend.common.exception.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
  * gửi về hộp thư ảo sms.<phone_no_plus>@revo.local để kiểm thử mà không cần nhà cung cấp SMS trả phí.
  */
 @Service
+@ConditionalOnProperty(name = "app.sms.provider", havingValue = "mailpit", matchIfMissing = true)
 public class MailpitSmsOtpSender implements SmsOtpSender {
 
     private static final Logger log = LoggerFactory.getLogger(MailpitSmsOtpSender.class);

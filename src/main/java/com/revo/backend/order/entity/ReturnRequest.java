@@ -363,4 +363,29 @@ public class ReturnRequest {
         this.status = ReturnStatus.HANDOVER_EXPIRED;
     }
 
+    /**
+     * D10b: ADMIN ghi nhận thủ công việc người mua không bàn giao hàng trả (bàn giao thất bại).
+     * Đóng yêu cầu về trạng thái kết thúc HANDOVER_EXPIRED để đơn hàng tiếp tục luồng hoàn thành/quyết toán.
+     */
+    public void failHandover(
+            User admin,
+            String reason,
+            LocalDateTime now
+    ) {
+        LocalDateTime approvalTime = getApprovalTime();
+        if (status != ReturnStatus.AWAITING_HANDOVER
+                || approvalTime == null
+                || returnDeadline == null
+                || handedOverAt != null
+                || returnedAt != null) {
+            throw new IllegalStateException(
+                    "Return handover cannot be marked as failed"
+            );
+        }
+        this.status = ReturnStatus.HANDOVER_EXPIRED;
+        this.processedBy = admin;
+        this.processedAt = now;
+        this.adminReason = reason;
+    }
+
 }
